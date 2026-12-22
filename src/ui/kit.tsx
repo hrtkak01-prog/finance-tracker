@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { createContext, useContext, useRef, type ComponentRef, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
@@ -30,6 +30,10 @@ export function T({ v = 'body', color, style, num, children, ...rest }: TextProp
 
 // ---------- layout ----------
 
+const ScrollCtx = createContext<(y: number) => void>(() => {});
+/** Scrolls the surrounding Screen so that content offset `y` is near the top. */
+export const useScrollTo = () => useContext(ScrollCtx);
+
 export function Screen({
   title,
   subtitle,
@@ -46,9 +50,13 @@ export function Screen({
   header?: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scrollTo = (y: number) => scroller.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <ScrollCtx.Provider value={scrollTo}>
       <ScrollView
+        ref={scroller}
         contentContainerStyle={{ paddingTop: insets.top + 14, paddingHorizontal: S.lg, paddingBottom: fab ? 110 : 40, gap: S.lg }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled">
@@ -66,6 +74,7 @@ export function Screen({
         {header}
         {children}
       </ScrollView>
+      </ScrollCtx.Provider>
       {fab ? <Fab {...fab} /> : null}
     </View>
   );

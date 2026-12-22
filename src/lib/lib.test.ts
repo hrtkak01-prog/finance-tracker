@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addMonths, diffDays, dueOn, monthsBetween, ordinal, todayStr } from './dates';
+import { addMonths, diffDays, dueOn, monthKey, monthsBetween, ordinal, todayStr } from './dates';
 import { balances, borrowStatus, budgetFor, cashPosition, debtList, effectiveGoals, goalProgress, heldQty, holdings, monthStats, needsWantsSave, netWorth, occurrences, rebalanceSuggestion, schemeStatus, shortfall, totalEmi } from './derive';
+import { allocateLump, debtRow, lumpEffect, recommendOrder, suggestions } from './emiplan';
 import { insights } from './insights';
 import { planNotifications } from './notify';
-import { addBorrowing, addTxn, deleteAccount, deleteBorrowing, deleteCategory, deleteGoalSafe, deleteScheme, moveBudget, payEmi, recordSalary, removeTxn, repayBorrowing } from './mutations';
+import { addBorrowing, addTxn, deleteAccount, deleteBorrowing, deleteCategory, deleteGoalSafe, deleteScheme, moveBudget, payEmi, prepayLoan, recordSalary, removeTxn, repayBorrowing } from './mutations';
 import { exportBackup, migrate, parseBackup } from './persist';
 import { adjustSplit } from './split';
 import { amortByYear, cardMin, emiCalc, futureValue, monthsLeft, orderByApr, orderByBalance, prepayEffect, principalPart, simulatePayoff, type Debt } from './finance';
 import { fmt, fmtQty, fmtShort, groupDigits, parseAmount } from './money';
 import { makeSample } from './sample';
 import { emptyState } from './defaults';
-import type { Scheme, Trade } from './types';
+import type { AppState, Scheme, Trade } from './types';
 
 test('money formatting uses Indian grouping and handles negatives', () => {
   assert.equal(groupDigits('1234567', true), '12,34,567');
@@ -576,4 +577,108 @@ test('an instalment recorded the same day a value was typed is added to it, and 
   next = addTxn(next, { id: 'b', date: '2026-12-10', type: 'plan', amount: 5000, accountId: 'bank', note: '', planId: 'sch' }, '2026-12-10');
   assert.equal(schemeStatus(next, next.schemes[0]).value, 25000);
   assert.equal(schemeStatus(next, next.schemes[0]).invested, 20000);
+});
+
+const loanDebt = (id: string, balance: number, apr: number, emi: number): Debt => ({ id, name: id, balance, apr, emi, kind: 'loan' });
+const cardDebt = (id: string, balance: number, apr: number): Debt => ({ id, name: id, balance, apr, kind: 'card' });
+const plain = (n: number) => `₹${Math.round(n)}`;
+
+test('debt rows: months and interest left, and a stalled loan is spotted', () => {
+  const r = debtRow(loanDebt('car', 200000, 10, 10000));
+  assert.equal(r.months, monthsLeft(200000, 10, 10000));
+  assert.ok(r.interest > 0 && !r.stalled);
+  assert.ok(Math.abs(r.interest - (r.months * 10000 - 200000)) < 10000); // last EMI is smaller
+  const stall = debtRow(loanDebt('bad', 1000000, 12, 5000));
+  assert.ok(stall.stalled);
+  const card = debtRow(cardDebt('card', 50000, 42));
+  assert.equal(card.monthly, cardMin(50000));
+  assert.ok(card.months > 24 && card.interest > 15000, 'paying only the minimum on a costly card takes years and a lot of interest');
+});
+
+test('a part-payment saves interest, and the lower-EMI option keeps the end date', () => {
+  const d = loanDebt('home', 1000000, 9, 12000);
+  const e = lumpEffect(d, 100000);
+  assert.equal(e.used, 100000);
+  assert.ok(e.saved > 0 && e.monthsSaved > 0);
+  assert.ok(e.lowerEmi && e.lowerEmi.emi < 12000 && e.lowerEmi.drop > 0);
+  // same end date, so it cannot save more interest than finishing sooner
+  assert.ok(e.lowerEmi.saved > 0 && e.lowerEmi.saved < e.saved);
+  const all = lumpEffect(d, 5000000);
+  assert.equal(all.used, 1000000);
+  assert.ok(all.clears && all.months === 0);
+  const none = lumpEffect(d, 0);
+  assert.equal(none.saved, 0);
+  // an interest-free loan saves nothing
+  assert.equal(lumpEffect(loanDebt('phone', 30000, 0, 3000), 10000).saved, 0);
+});
+
+test('a lump sum goes to the costliest debt first and skips interest-free ones', () => {
+  const debts = [loanDebt('home', 2000000, 8.5, 20000), cardDebt('card', 40000, 40), loanDebt('phone', 21000, 0, 3500), loanDebt('personal', 150000, 14, 6000)];
+  const a = allocateLump(debts, 100000);
+  assert.deepEqual(a.shares.map((x) => x.id), ['card', 'personal']);
+  assert.equal(a.shares[0].amount, 40000);
+  assert.ok(a.shares[0].clears);
+  assert.equal(a.shares[1].amount, 60000);
+  assert.equal(a.left, 0);
+  assert.ok(a.saved > 0);
+  const big = allocateLump([loanDebt('phone', 21000, 0, 3500)], 50000);
+  assert.equal(big.shares.length, 0);
+  assert.equal(big.left, 50000);
+});
+
+test('recommended order: overdue first, then highest rate, interest-free last, with reasons', () => {
+  const debts = [loanDebt('home', 2000000, 8.5, 20000), cardDebt('card', 40000, 40), loanDebt('phone', 21000, 0, 3500), { id: 'rohan', name: 'Rohan', balance: 15000, apr: 0, kind: 'borrow' as const, emi: 5000 }];
+  const o = recommendOrder(debts);
+  assert.deepEqual(o.map((x) => x.debt.id), ['card', 'home', 'rohan', 'phone']); // equal rates: smaller balance first
+  assert.ok(o[0].tags.includes('costliest') && o[0].tags.includes('card'));
+  assert.ok(o[3].tags.includes('zero') && o[3].tags.includes('ends-soon'));
+  assert.ok(!o[2].tags.includes('ends-soon'), 'money borrowed from a person has no EMI, so it never "ends soon"');
+  const urgent = recommendOrder(debts, ['rohan']);
+  assert.equal(urgent[0].debt.id, 'rohan');
+  assert.ok(urgent[0].tags.includes('overdue'));
+  assert.deepEqual(urgent.map((x) => x.rank), [1, 2, 3, 4]);
+});
+
+test('suggestions come from the person\'s own numbers', () => {
+  const debts = [loanDebt('home', 2000000, 11.5, 22000), cardDebt('card', 60000, 42), loanDebt('phone', 21000, 0, 3500)];
+  const list = suggestions({ debts, income: 60000, savings: 80000, extra: 0 }, plain);
+  const ids = list.map((x) => x.id);
+  assert.ok(ids.includes('card-card'), 'warns against paying only the minimum on the costly card');
+  assert.ok(ids.includes('savings-card'), 'savings could clear the costly card');
+  assert.ok(ids.includes('rate-home'), 'a cheaper rate would help the home loan');
+  assert.ok(ids.includes('topup-home'), 'a small top-up helps the big loan');
+  assert.ok(ids.includes('quick-phone'), 'the nearly done loan is a quick win');
+  assert.ok(ids.includes('burden') && list.find((x) => x.id === 'burden')!.tone === 'warn', '25,500 of 60,000 is 43%');
+  assert.ok(ids.includes('extra'));
+  assert.ok(list.every((x) => x.title && x.body && !/NaN|undefined|Infinity/.test(x.title + x.body)));
+  // nothing owed, nothing to say
+  assert.deepEqual(suggestions({ debts: [], income: 50000, savings: 1000, extra: 0 }, plain), []);
+  // healthy and already paying extra: no nagging
+  const calm = suggestions({ debts: [loanDebt('car', 100000, 8, 5000)], income: 100000, savings: 0, extra: 2000, overdueIds: [] }, plain);
+  assert.ok(!calm.some((x) => x.tone === 'warn') && !calm.some((x) => x.id === 'extra'));
+  // an overdue borrowing leads the list
+  const over = suggestions({ debts: [{ id: 'b', name: 'Rohan (borrowed)', balance: 15000, apr: 0, kind: 'borrow', emi: 5000 }], income: 0, savings: 0, extra: 0, overdueIds: ['b'] }, plain);
+  assert.equal(over[0].id, 'overdue-b');
+});
+
+test('a part-payment lowers the loan, is not the month\'s EMI, can be undone and cannot overpay', () => {
+  const base = emptyState('2026-06-15');
+  const bank = { id: 'bank', name: 'Bank', kind: 'bank' as const, opening: 500000 };
+  let s: AppState = { ...base, since: '2025-01-01', accounts: [bank], loans: [{ id: 'l1', name: 'Car loan', principal: 500000, outstanding: 300000, apr: 9, emi: 10000, dueDay: 5, created: '2025-01-01' }] };
+  const today = '2026-06-15';
+  const before = occurrences(s, today, 40).find((o) => o.source === 'loan' && monthKey(o.due) === '2026-06')!;
+  assert.equal(before.paid, false);
+  s = prepayLoan(s, 'l1', 'bank', today, 50000);
+  assert.equal(s.loans[0].outstanding, 250000);
+  assert.equal(balances(s).bank, 450000);
+  const after = occurrences(s, today, 40).find((o) => o.source === 'loan' && monthKey(o.due) === '2026-06')!;
+  assert.equal(after.paid, false, 'a part-payment is not the EMI');
+  s = payEmi(s, 'l1', 'bank', today);
+  assert.ok(occurrences(s, today, 40).find((o) => o.source === 'loan' && monthKey(o.due) === '2026-06')!.paid);
+  const t = s.txns.find((x) => x.loanPrepay)!;
+  assert.match(t.note, /Part-payment/);
+  s = removeTxn(s, t.id);
+  assert.ok(s.loans[0].outstanding > 250000, 'deleting the part-payment puts the balance back');
+  const cleared = prepayLoan(s, 'l1', 'bank', today, 99999999);
+  assert.equal(cleared.loans[0].outstanding, 0);
 });

@@ -52,6 +52,8 @@ export type Txn = {
   loanId?: string;
   /** Part of an EMI that reduced the loan balance, so deleting the payment can put it back. */
   loanPrincipal?: number;
+  /** A part-payment made on top of the EMI. It does not count as that month's EMI. */
+  loanPrepay?: boolean;
   /** For type 'plan': the scheme or goal the money went into. */
   planId?: string;
   /** Set on money borrowed, repaid, or interest paid for a borrowing. */

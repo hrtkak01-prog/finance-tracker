@@ -9,6 +9,7 @@ import { useStore } from '@/store';
 import { Icon } from '@/ui/Icon';
 import { Btn, Card, Chip, ChipWrap, Empty, Gauge, IconBadge, Pill, ProgressBar, Screen, Segmented, SectionHead, T } from '@/ui/kit';
 import { MoneyInput, Stepper, useNum } from '@/ui/forms';
+import { MyEmis } from '@/ui/MyEmis';
 import { OccRow } from '@/ui/rows';
 import { useTabParam } from '@/ui/params';
 import { C, R, S, TONES } from '@/ui/theme';
@@ -385,6 +386,23 @@ const PRESETS = [
 ];
 
 function EmiPlanner() {
+  const [mode, setMode] = useState<'mine' | 'new'>('mine');
+  return (
+    <>
+      <Segmented<'mine' | 'new'>
+        options={[
+          { key: 'mine', label: 'My EMIs' },
+          { key: 'new', label: 'Check a new loan' },
+        ]}
+        value={mode}
+        onChange={setMode}
+      />
+      {mode === 'mine' ? <MyEmis onNewLoan={() => setMode('new')} /> : <NewLoan />}
+    </>
+  );
+}
+
+function NewLoan() {
   const { s, money } = useStore();
   const num = useNum();
   const [amount, setAmount] = useState(() => num(800000));

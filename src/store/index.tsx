@@ -29,6 +29,7 @@ export type Store = {
     saveLoan: (l: WithoutId<Loan>) => string;
     deleteLoan: (id: string) => void;
     payEmi: (loanId: string, accountId: string, date: string, amount?: number) => void;
+    prepayLoan: (loanId: string, accountId: string, date: string, amount: number) => void;
     saveReminder: (r: WithoutId<Reminder>) => string;
     deleteReminder: (id: string) => void;
     setPaid: (key: string, paid: boolean) => void;
@@ -159,6 +160,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
       deleteLoan: (id) => set((p) => M.deleteLoan(p, id)),
       payEmi: (loanId, accountId, date, amount) => set((p) => M.payEmi(p, loanId, accountId, date, amount)),
+      prepayLoan: (loanId, accountId, date, amount) => set((p) => M.prepayLoan(p, loanId, accountId, date, amount)),
       saveReminder: (r) => {
         const id = r.id ?? uid('rem');
         set((p) => ({ ...p, reminders: upsert(p.reminders, { ...r, id, created: r.created ?? p.reminders.find((x) => x.id === id)?.created ?? todayRef.current }) }));

@@ -363,7 +363,7 @@ export function occurrences(s: AppState, today: string, horizon = 45): Occurrenc
     for (let m = -1; m <= 2; m++) {
       const mk = addMonths(m0, m);
       const key = `${l.id}:${mk}`;
-      const paid = !!s.paid[key] || s.txns.some((t) => t.loanId === l.id && monthKey(t.date) === mk);
+      const paid = !!s.paid[key] || s.txns.some((t) => t.loanId === l.id && !t.loanPrepay && monthKey(t.date) === mk);
       if (l.outstanding <= 0.5 && !paid) continue;
       const amount = Math.min(l.emi, l.outstanding * (1 + l.apr / 1200)) || l.emi;
       push({ key, refId: l.id, source: 'loan', kind: 'emi', title: emiTitle(l.name), amount, due: dueOn(mk, l.dueDay), paid, income: false, left: monthsLeft(l.outstanding, l.apr, l.emi) }, l.created);

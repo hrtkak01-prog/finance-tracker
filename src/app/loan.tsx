@@ -13,7 +13,7 @@ import { C } from '@/ui/theme';
 
 export default function LoanForm() {
   const num = useNum();
-  const params = useLocalSearchParams<{ id?: string; pay?: string; name?: string; principal?: string; apr?: string; emi?: string }>();
+  const params = useLocalSearchParams<{ id?: string; pay?: string; prepay?: string; name?: string; principal?: string; apr?: string; emi?: string }>();
   const { s, money, a } = useStore();
   const id = p1(params.id);
   const existing = id ? s.loans.find((l) => l.id === id) : undefined;
@@ -30,7 +30,8 @@ export default function LoanForm() {
 
   // paying this month's EMI
   const [payDate, setPayDate] = useState(todayStr());
-  const [payAmount, setPayAmount] = useState(existing ? num(String(Math.round(Math.min(existing.emi, existing.outstanding * (1 + existing.apr / 1200))))) : '');
+  const prepay = p1(params.prepay) ? Number(p1(params.prepay)) || 0 : 0;
+  const [payAmount, setPayAmount] = useState(prepay > 0 ? num(String(Math.round(prepay))) : existing ? num(String(Math.round(Math.min(existing.emi, existing.outstanding * (1 + existing.apr / 1200))))) : '');
   const [payFrom, setPayFrom] = useState(existing?.accountId ?? bankish[0]?.id ?? '');
 
   const P = parseAmount(principal);
@@ -58,20 +59,21 @@ export default function LoanForm() {
     if (!existing || !payFrom) return;
     const amt = parseAmount(payAmount);
     if (amt <= 0) return;
-    a.payEmi(existing.id, payFrom, payDate, amt);
+    if (prepay > 0) a.prepayLoan(existing.id, payFrom, payDate, amt);
+    else a.payEmi(existing.id, payFrom, payDate, amt);
     success();
-    toast(`${emiTitle(existing.name)} recorded`);
+    toast(prepay > 0 ? 'Part-payment recorded' : `${emiTitle(existing.name)} recorded`);
     closeForm();
   };
 
   const paySection = showPay && existing ? (
     <Card style={{ gap: 14 }} key="pay" tint={p1(params.pay) ? C.greenBg : undefined}>
-      <T v="h2">Record an EMI payment</T>
-      <T v="small">Reduces what you owe by the principal part and adds the payment to your ledger.</T>
+      <T v="h2">{prepay > 0 ? 'Record a part-payment' : 'Record an EMI payment'}</T>
+      <T v="small">{prepay > 0 ? 'All of it comes off what you owe. It is on top of your EMI, so this month\'s EMI still shows as due.' : 'Reduces what you owe by the principal part and adds the payment to your ledger.'}</T>
       <MoneyInput label="Amount paid" value={payAmount} onChangeText={setPayAmount} />
       <AccountPicker label="Paid from" value={payFrom} onChange={setPayFrom} kinds={['bank', 'savings', 'cash', 'wallet']} />
       <DateField label="Date" value={payDate} onChange={setPayDate} />
-      <Btn label="Record payment" icon="check" onPress={payNow} disabled={!payFrom || parseAmount(payAmount) <= 0} />
+      <Btn label={prepay > 0 ? 'Record part-payment' : 'Record payment'} icon="check" onPress={payNow} disabled={!payFrom || parseAmount(payAmount) <= 0} />
     </Card>
   ) : null;
 

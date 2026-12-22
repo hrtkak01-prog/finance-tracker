@@ -48,6 +48,20 @@ export function payEmi(s: AppState, loanId: string, accountId: string, date: str
   };
 }
 
+/** A one-time part-payment on a loan: all of it comes off what you owe, and it is not this month's EMI. */
+export function prepayLoan(s: AppState, loanId: string, accountId: string, date: string, amount: number): AppState {
+  const l = s.loans.find((x) => x.id === loanId);
+  if (!l || l.outstanding <= 0) return s;
+  const pay = Math.round(Math.min(amount, l.outstanding) * 100) / 100;
+  if (pay <= 0) return s;
+  const txn: Txn = { id: uid('t'), date, type: 'expense', amount: pay, accountId, categoryId: EMI_CAT, note: `Part-payment · ${l.name}`, loanId, loanPrincipal: pay, loanPrepay: true };
+  return {
+    ...s,
+    loans: s.loans.map((x) => (x.id === loanId ? { ...x, outstanding: Math.max(0, x.outstanding - pay) } : x)),
+    txns: [txn, ...s.txns],
+  };
+}
+
 /** Record the salary and move each bucket that has a destination account out of the salary account. */
 export function recordSalary(s: AppState, date: string, today: string, amount = s.salary.amount): { state: AppState; moved: { bucket: BucketId; amount: number; to: string }[] } {
   const sal = s.salary;
