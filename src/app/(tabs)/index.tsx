@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
-import { MONTHS_LONG, dayLabel, monthKey, relativeDays } from '@/lib/dates';
-import { budgetFor, monthStats, netWorth, occurrences } from '@/lib/derive';
+import { MONTHS_LONG, dayLabel, monthKey, relativeDays, shortDate } from '@/lib/dates';
+import { budgetFor, monthStats, netWorth, occurrences, shortfall } from '@/lib/derive';
 import { BUCKETS } from '@/lib/defaults';
 import { insights } from '@/lib/insights';
 import { useStore } from '@/store';
@@ -19,7 +19,8 @@ function greeting() {
 export default function Home() {
   const { s, today, money, moneyShort, a } = useStore();
   const mk = monthKey(today);
-  const nw = netWorth(s);
+  const nw = netWorth(s, today);
+  const flow = shortfall(s, today, 30);
   const stats = monthStats(s.txns, mk);
   const bud = budgetFor(s, mk);
   const occ = occurrences(s, today, 21);
@@ -58,15 +59,45 @@ export default function Home() {
       ) : null}
 
       <Card tint={C.ink} style={{ gap: 14 }}>
-        <View>
+        <View style={{ gap: 2 }}>
           <T v="label" color="#B7C2BC">
-            Net worth
+            Cash on hand
           </T>
-          <T v="hero" color={C.white} num accessibilityLabel={`Net worth ${hide ? 'hidden' : money(nw.net)}`}>
-            {money(nw.net)}
+          <T v="hero" color={C.white} num accessibilityLabel={`Cash on hand ${hide ? 'hidden' : money(nw.cash)}`}>
+            {money(nw.cash)}
+          </T>
+          <T v="small" color="#B7C2BC">
+            Bank, cash and wallets. Ready to spend.
           </T>
         </View>
         <View style={{ flexDirection: 'row', gap: 12 }}>
+          <View style={{ flex: 1 }}>
+            <T v="tiny" color="#B7C2BC">
+              In savings accounts
+            </T>
+            <T v="h3" color={C.white} num>
+              {moneyShort(nw.savings)}
+            </T>
+          </View>
+          <View style={{ flex: 1 }}>
+            <T v="tiny" color="#B7C2BC">
+              After the next 30 days
+            </T>
+            <T v="h3" color={flow.end < 0 ? '#F2B49A' : C.white} num>
+              {moneyShort(flow.end)}
+            </T>
+          </View>
+        </View>
+        <View style={{ height: 1, backgroundColor: 'rgba(255,255,255,0.16)' }} />
+        <View style={{ flexDirection: 'row', gap: 12 }}>
+          <View style={{ flex: 1 }}>
+            <T v="tiny" color="#B7C2BC">
+              Net worth
+            </T>
+            <T v="h3" color={C.white} num accessibilityLabel={`Net worth ${hide ? 'hidden' : money(nw.net)}`}>
+              {moneyShort(nw.net)}
+            </T>
+          </View>
           <View style={{ flex: 1 }}>
             <T v="tiny" color="#B7C2BC">
               Assets
@@ -83,16 +114,25 @@ export default function Home() {
               {moneyShort(nw.debt)}
             </T>
           </View>
-          <View style={{ flex: 1 }}>
-            <T v="tiny" color="#B7C2BC">
-              Cash on hand
-            </T>
-            <T v="h3" color={C.white} num>
-              {moneyShort(nw.liquid)}
-            </T>
-          </View>
         </View>
       </Card>
+
+      {!needsSetup && flow.short > 0 ? (
+        <Card tint={C.clayBg} style={{ gap: 8 }}>
+          <T v="h3" color={C.clay}>
+            You may be {money(Math.ceil(flow.short))} short{flow.shortDate ? ` by ${shortDate(flow.shortDate)}` : ''}
+          </T>
+          <T v="small" color={C.clay}>
+            Bills, EMIs and dues in the next 30 days come to {money(flow.dues)}
+            {flow.income > 0 ? `, with ${money(flow.income)} of income still to arrive` : ''}.{' '}
+            {flow.afterSavings <= 0 ? `Your savings accounts (${money(flow.savings)}) could cover it, or you can borrow.` : flow.savings > 0 ? `Even with your savings you would be ${money(Math.ceil(flow.afterSavings))} short.` : 'You may need to borrow.'}
+          </T>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Btn label={`Borrow ${moneyShort(Math.ceil(flow.afterSavings > 0 ? flow.afterSavings : flow.short), true)}`} small icon="down" onPress={() => router.push(`/borrow?need=${Math.ceil(flow.afterSavings > 0 ? flow.afterSavings : flow.short)}`)} />
+            <Btn label="See what is due" small kind="outline" onPress={() => router.push('/plan?tab=reminders')} />
+          </View>
+        </Card>
+      ) : null}
 
       <Card style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -105,13 +145,14 @@ export default function Home() {
           <Stat label="Saved" value={money(stats.income - stats.spent)} color={stats.income - stats.spent >= 0 ? C.ink : C.danger} />
         </View>
         {stats.income > 0 ? <ProgressBar pct={spentPct} color={spentPct > 100 ? C.danger : C.clay} /> : null}
+        {stats.toPlans > 0 ? <T v="tiny">Also moved {money(stats.toPlans)} into schemes and goals. That is not counted as spending.</T> : null}
       </Card>
 
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Quick icon="up" label="Expense" tone={TONES[1]} onPress={() => router.push('/txn?type=expense')} />
         <Quick icon="down" label="Income" tone={TONES[0]} onPress={() => router.push('/txn?type=income')} />
         <Quick icon="swap" label="Transfer" tone={TONES[2]} onPress={() => router.push('/txn?type=transfer')} />
-        {m.emi ? <Quick icon="calc" label="EMI plan" tone={TONES[3]} onPress={() => router.push('/credit?tab=emi')} /> : <Quick icon="chart" label="Invest" tone={TONES[2]} onPress={() => router.push('/txn?type=invest')} />}
+        <Quick icon="target" label="To plan" tone={TONES[4]} onPress={() => router.push('/txn?type=plan')} />
       </View>
 
       <SectionHead title="Coming up" action={upcoming.length ? 'See all' : undefined} onAction={() => router.push('/plan?tab=reminders')} />

@@ -56,6 +56,8 @@ function Gate() {
             <Stack.Screen name="loan" options={modal} />
             <Stack.Screen name="reminder" options={modal} />
             <Stack.Screen name="goal" options={modal} />
+            <Stack.Screen name="scheme" options={modal} />
+            <Stack.Screen name="borrow" options={modal} />
             <Stack.Screen name="trade" options={modal} />
             <Stack.Screen name="price" options={modal} />
             <Stack.Screen name="budget" options={modal} />

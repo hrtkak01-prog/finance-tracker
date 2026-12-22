@@ -24,6 +24,7 @@ export function planNotifications(s: AppState, today: string, now: Date, money: 
     if (o.paid || !o.alert || o.days < 0) continue;
     if (o.income && !s.settings.modules.salary) continue;
     if (o.source === 'loan' && !s.settings.modules.emi) continue;
+    if (o.source === 'scheme' && !s.settings.modules.schemes) continue;
     const early = when(addDays(o.due, -lead));
     const same = when(o.due);
     const label = o.title;

@@ -12,11 +12,11 @@ Crypto screen, which asks CoinGecko for coin prices (it sends coin names and you
 
 | Area | What it does |
 | --- | --- |
-| **Home** | Net worth, this month's income / spend / saved, quick add, what is due soon, salary split, budget watch, tips drawn from your own numbers |
+| **Home** | **Cash on hand** as the big number (bank + cash + wallets, ready to spend), then savings, what is left after the next 30 days, and net worth below it. A warning with a "Borrow" shortcut when your cash will not cover what is due. This month's income / spend / saved, quick add (including **To plan**), what is due soon, tips drawn from your own numbers |
 | **Ledger** | Every transaction grouped by day. Filter by account, month and type, and search. Accounts: bank, savings, cash, UPI wallet, credit card, and manual assets (property, gold) |
-| **Credit** | Card utilisation and minimum due, loan progress, **Repay first** (highest-rate, smallest-first or your own order, with extra monthly payment and debt-free date), **EMI planner** (affordability against income, prepayment effect, year-by-year) |
-| **Wealth** | Savings goals with a monthly plan, a stock portfolio (average cost, unrealised and realised profit, allocation) and a crypto ledger (buy, sell, reward, fees) |
-| **Plan** | Monthly budgets by category with a one-tap rebalance, needs / wants / savings split (50/30/20, 60/20/20, 70/20/10), salary split with "record salary" that moves money for you, reminders for bills, EMIs, cards and SIPs |
+| **Credit** | Card utilisation and minimum due, loan progress, **money you borrowed from people** (who, amount, interest, pay-back date, repayments), a **borrow planner** that says whether your cash covers the next 30 days of dues, **Repay first** (highest-rate, smallest-first or your own order, with extra monthly payment and debt-free date), **EMI planner** (affordability against income, prepayment effect, year-by-year) |
+| **Wealth** | **Schemes** (monthly SIPs, recurring deposits, PPF, NPS, FDs, gold and chit schemes: instalment reminders, value, gain, growth estimate), savings goals with a monthly plan, a stock portfolio (average cost, unrealised and realised profit, allocation) and a crypto ledger (buy, sell, reward, fees) |
+| **Plan** | Monthly budgets by category with a one-tap rebalance, needs / wants / savings split (50/30/20, 60/20/20, 70/20/10), salary split with "record salary" that moves money for you, reminders for bills, EMIs, cards, scheme instalments and money to pay back |
 | **Customise** | Turn modules on or off, currency symbol (INR, USD, EUR, GBP), your own categories and need/want tagging, phone reminders and lead time, app lock (Face ID / fingerprint / passcode), hide balances, backup and restore, sample data |
 
 Amounts use Indian digit grouping (12,34,567) when the currency is INR. Changing currency changes the symbol
@@ -97,7 +97,11 @@ src/
 How the numbers work:
 
 - **Balances** are never stored. They are the opening balance plus every transaction. A credit card is stored as an amount owed, so a transfer *into* a card is a payment.
-- **Reminders** are generated from your cards (minimum due), loans (EMI), salary and your own reminders. Paying an EMI or a card from the app marks it done.
+- **Reminders** are generated from your cards (minimum due), loans (EMI), scheme instalments, money you borrowed, salary and your own reminders. Paying an EMI or a card from the app marks it done.
+- **To plan** (the "nil transfer") moves money from an account into a scheme or a goal. It is **not an expense**: it leaves your cash on hand but your net worth does not change, and it shows as "Also moved ₹X into schemes and goals" instead of spending. Deleting a scheme or goal sends that money back to the account it came from.
+- **Scheme value** is what you typed (from your statement) plus any instalments recorded after that. If you never type a value, it is just what you put in.
+- **Borrowing** adds money to the account you choose and to what you owe, so it is not income and net worth does not change. Repaying lowers the account and what you owe. Interest (simple, per year) is estimated; the interest you actually pay is recorded as an expense.
+- **Borrow planner** walks through the next 30 days of bills, EMIs, instalments and income against your cash on hand, and tells you the day you would run short and by how much, with your savings accounts as an alternative.
 - **Loan balance** drops by the principal part of each EMI you record; deleting that payment puts it back.
 - **Stocks and crypto** use average cost. Prices are ones you type in (or refresh for crypto); until you set a price, the last trade price is used.
 
@@ -105,10 +109,10 @@ How the numbers work:
 
 Checked automatically:
 
-- 24 unit tests for the calculations and rules above, including different "today" dates such as the 31st and leap years.
+- 37 unit tests for the calculations and rules above, including different "today" dates such as the 31st and leap years.
 - TypeScript and ESLint are clean.
 - The app builds for web, iOS and Android.
-- An automated browser run of the real screens: first-run, adding accounts, income, expenses, a card payment, a loan and an EMI payment, a goal, a crypto trade (including blocking a sale larger than the holding), saving across reloads, erase, restore, and sample data.
+- An automated browser run of the real screens: first-run, adding accounts, income, expenses, a card payment, a loan and an EMI payment, a goal, a scheme with an instalment, a To-plan transfer, money borrowed and repaid, the "you may be short" warning, a crypto trade (including blocking a sale larger than the holding), saving across reloads, erase, restore, and sample data.
 - Layout checked at 390 and 360 px wide.
 
 **Not** tested on a physical iPhone or Android phone yet: phone notifications, Face ID / fingerprint lock, haptics, the share sheet used for backups,

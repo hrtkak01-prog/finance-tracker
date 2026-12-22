@@ -1,8 +1,8 @@
 import { EMI_CAT, SALARY_CAT } from './defaults';
-import { nextUnpaid } from './derive';
+import { borrowStatus, nextUnpaid } from './derive';
 import { emiTitle, principalPart } from './finance';
 import { uid } from './id';
-import type { AppState, BucketId, Txn } from './types';
+import type { AppState, BucketId, Borrowing, Txn } from './types';
 
 /** Pure state changes. The store wraps these; keeping them pure makes them easy to test. */
 
@@ -74,6 +74,7 @@ export function deleteAccount(s: AppState, id: string): AppState {
     ...next,
     accounts: next.accounts.filter((a) => a.id !== id),
     loans: next.loans.map((l) => (l.accountId === id ? { ...l, accountId: undefined } : l)),
+    schemes: next.schemes.map((x) => (x.accountId === id ? { ...x, accountId: undefined } : x)),
     salary: { ...next.salary, accountId: next.salary.accountId === id ? '' : next.salary.accountId, dest },
   };
 }
@@ -111,6 +112,36 @@ export function moveBudget(s: AppState, month: string, from: string, to: string,
   return { ...s, budgetAdj: { ...s.budgetAdj, [month]: cur } };
 }
 
+/** Deleting a goal also takes back money that was moved into it, so it returns to the account it came from. */
 export function deleteGoalSafe(s: AppState, id: string): AppState {
-  return { ...s, goals: s.goals.filter((g) => g.id !== id) };
+  return { ...s, goals: s.goals.filter((g) => g.id !== id), txns: s.txns.filter((t) => !(t.type === 'plan' && t.planId === id)) };
+}
+
+export function deleteScheme(s: AppState, id: string): AppState {
+  return { ...s, schemes: s.schemes.filter((x) => x.id !== id), txns: s.txns.filter((t) => !(t.type === 'plan' && t.planId === id)) };
+}
+
+/** Records a new borrowing and, when an account is given, the money arriving in it. */
+export function addBorrowing(s: AppState, b: Borrowing, receiveInto?: string): AppState {
+  let next: AppState = { ...s, borrowings: [...s.borrowings, b] };
+  if (receiveInto && s.accounts.some((a) => a.id === receiveInto)) {
+    next = { ...next, txns: [{ id: uid('t'), date: b.date, type: 'borrow', amount: b.amount, accountId: receiveInto, note: `Borrowed from ${b.who}`, borrowId: b.id }, ...next.txns] };
+  }
+  return next;
+}
+
+/** Pays back some of a borrowing. `interest` is extra paid for interest and is an expense. */
+export function repayBorrowing(s: AppState, id: string, accountId: string, date: string, amount: number, interest = 0): AppState {
+  const b = s.borrowings.find((x) => x.id === id);
+  if (!b) return s;
+  const left = borrowStatus(s.txns, b, date).outstanding;
+  const pay = Math.min(Math.max(0, amount), left);
+  const add: Txn[] = [];
+  if (interest > 0) add.push({ id: uid('t'), date, type: 'expense', amount: interest, accountId, categoryId: 'cat_other', note: `Interest · ${b.who}`, borrowId: id });
+  if (pay > 0) add.push({ id: uid('t'), date, type: 'repay', amount: pay, accountId, note: `Repaid ${b.who}`, borrowId: id });
+  return add.length ? { ...s, txns: [...add, ...s.txns] } : s;
+}
+
+export function deleteBorrowing(s: AppState, id: string): AppState {
+  return { ...s, borrowings: s.borrowings.filter((b) => b.id !== id), txns: s.txns.filter((t) => t.borrowId !== id) };
 }

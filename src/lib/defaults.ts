@@ -1,4 +1,4 @@
-import type { AppState, BucketId, Category } from './types';
+import type { AppState, BucketId, Category, SchemeKind } from './types';
 
 export const SALARY_CAT = 'cat_salary';
 export const EMI_CAT = 'cat_emi';
@@ -51,6 +51,8 @@ export const emptyState = (today: string): AppState => ({
   loans: [],
   reminders: [],
   goals: [],
+  schemes: [],
+  borrowings: [],
   trades: [],
   prices: {},
   paid: {},
@@ -67,6 +69,17 @@ export const emptyState = (today: string): AppState => ({
     hideBalances: false,
     appLock: false,
     notifications: false,
-    modules: { emi: true, salary: true, goals: true, stocks: true, crypto: true },
+    modules: { emi: true, salary: true, goals: true, stocks: true, crypto: true, schemes: true },
   },
 });
+
+export const SCHEME_KINDS: { key: SchemeKind; label: string; short: string }[] = [
+  { key: 'sip', label: 'Mutual fund SIP', short: 'SIP' },
+  { key: 'rd', label: 'Recurring deposit', short: 'RD' },
+  { key: 'ppf', label: 'PPF', short: 'PPF' },
+  { key: 'nps', label: 'NPS', short: 'NPS' },
+  { key: 'fd', label: 'Fixed deposit', short: 'FD' },
+  { key: 'gold', label: 'Gold scheme', short: 'Gold' },
+  { key: 'chit', label: 'Chit fund', short: 'Chit' },
+  { key: 'other', label: 'Other', short: 'Scheme' },
+];

@@ -8,7 +8,7 @@ import { fmt as fmtMoney, fmtShort as fmtShortMoney } from '@/lib/money';
 import * as M from '@/lib/mutations';
 import { STORAGE_KEY, exportBackup, migrate, parseBackup, serialize } from '@/lib/persist';
 import { makeSample } from '@/lib/sample';
-import type { Account, AppState, AssetClass, BucketId, Category, Goal, Loan, Reminder, SalaryConfig, Settings, Strategy, Trade, Txn } from '@/lib/types';
+import type { Account, AppState, AssetClass, BucketId, Borrowing, Category, Goal, Loan, Reminder, SalaryConfig, Scheme, Settings, Strategy, Trade, Txn } from '@/lib/types';
 import { priceKey } from '@/lib/derive';
 
 type WithoutId<T> = Omit<T, 'id'> & { id?: string };
@@ -36,6 +36,13 @@ export type Store = {
     saveGoal: (g: WithoutId<Goal>) => string;
     deleteGoal: (id: string) => void;
     addToGoal: (id: string, amount: number) => void;
+    saveScheme: (x: WithoutId<Scheme>) => string;
+    deleteScheme: (id: string) => void;
+    /** Adds a borrowing. With an account, the money is also recorded as arriving in it. */
+    addBorrowing: (b: Omit<Borrowing, 'id'>, receiveInto?: string) => string;
+    updateBorrowing: (id: string, patch: Partial<Omit<Borrowing, 'id' | 'amount'>>) => void;
+    repayBorrowing: (id: string, accountId: string, date: string, amount: number, interest?: number) => void;
+    deleteBorrowing: (id: string) => void;
     addTrade: (t: Omit<Trade, 'id'>) => void;
     deleteTrade: (id: string) => void;
     setPrice: (asset: AssetClass, symbol: string, price: number) => void;
@@ -179,6 +186,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
       deleteGoal: (id) => set((p) => M.deleteGoalSafe(p, id)),
       addToGoal: (id, amount) => set((p) => ({ ...p, goals: p.goals.map((g) => (g.id === id ? { ...g, saved: Math.max(0, g.saved + amount) } : g)) })),
+      saveScheme: (x) => {
+        const id = x.id ?? uid('sch');
+        set((p) => ({ ...p, schemes: upsert(p.schemes, { ...x, id, created: x.created ?? p.schemes.find((y) => y.id === id)?.created ?? todayRef.current }) }));
+        return id;
+      },
+      deleteScheme: (id) => set((p) => M.deleteScheme(p, id)),
+      addBorrowing: (b, receiveInto) => {
+        const id = uid('bor');
+        set((p) => M.addBorrowing(p, { ...b, id, created: todayRef.current }, receiveInto));
+        return id;
+      },
+      updateBorrowing: (id, patch) => set((p) => ({ ...p, borrowings: p.borrowings.map((b) => (b.id === id ? { ...b, ...patch } : b)) })),
+      repayBorrowing: (id, accountId, date, amount, interest) => set((p) => M.repayBorrowing(p, id, accountId, date, amount, interest)),
+      deleteBorrowing: (id) => set((p) => M.deleteBorrowing(p, id)),
       addTrade: (t) => set((p) => ({ ...p, trades: [...p.trades, { ...t, symbol: t.symbol.toUpperCase(), id: uid('tr') }] })),
       deleteTrade: (id) => set((p) => ({ ...p, trades: p.trades.filter((t) => t.id !== id) })),
       setPrice: (asset, symbol, price) => set((p) => ({ ...p, prices: { ...p.prices, [priceKey(asset, symbol)]: { price, at: todayRef.current } } })),

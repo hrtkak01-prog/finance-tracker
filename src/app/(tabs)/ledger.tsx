@@ -29,7 +29,7 @@ export default function Ledger() {
     return s.txns
       .filter((t) => {
         if (acct && t.accountId !== acct && t.toAccountId !== acct) return false;
-        if (type && t.type !== type) return false;
+        if (type && t.type !== type && !(type === 'borrow' && t.type === 'repay')) return false;
         if (period === 'this' && monthKey(t.date) !== mk) return false;
         if (period === 'last' && monthKey(t.date) !== addMonths(mk, -1)) return false;
         if (needle) {
@@ -119,7 +119,9 @@ export default function Ledger() {
         <Chip label="Expenses" selected={type === 'expense'} onPress={() => setType('expense')} />
         <Chip label="Income" selected={type === 'income'} onPress={() => setType('income')} />
         <Chip label="Transfers" selected={type === 'transfer'} onPress={() => setType('transfer')} />
-        <Chip label="Invested" selected={type === 'invest'} onPress={() => setType('invest')} />
+        <Chip label="To plans" selected={type === 'plan'} onPress={() => setType('plan')} />
+        <Chip label="Borrowing" selected={type === 'borrow'} onPress={() => setType('borrow')} />
+        {s.txns.some((t) => t.type === 'invest') ? <Chip label="Invested" selected={type === 'invest'} onPress={() => setType('invest')} /> : null}
       </ChipRow>
 
       {list.length > 0 ? (

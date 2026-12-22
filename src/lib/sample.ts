@@ -2,7 +2,7 @@ import { EMI_CAT, SALARY_CAT, defaultCategories, emptyState } from './defaults';
 import { addMonths, dueOn, monthKey, pad } from './dates';
 import { balances, occurrences, priceKey } from './derive';
 import { emiTitle } from './finance';
-import type { AppState, Loan, Reminder, Trade, Txn } from './types';
+import type { AppState, Loan, Reminder, Scheme, Trade, Txn } from './types';
 
 /** Demo data so every screen has something on it. Dates are placed relative to `today`. */
 export function makeSample(today: string): AppState {
@@ -83,13 +83,26 @@ export function makeSample(today: string): AppState {
   add(exp(`${prev}-21`, 3600, 'acc_upi', 'cat_transport', 'Fuel'));
   add(exp(`${prev2}-10`, 6850, 'acc_salary', 'cat_groceries', 'Groceries'));
   add(exp(`${prev2}-17`, 4100, 'acc_rewards', 'cat_shopping', 'Shopping'));
-  add({ date: `${prev}-02`, type: 'invest', amount: 10000, accountId: 'acc_salary', note: 'Nifty 50 SIP' });
-  add({ date: `${prev2}-02`, type: 'invest', amount: 10000, accountId: 'acc_salary', note: 'Nifty 50 SIP' });
+  // instalments into schemes: the last two months, and this month once the day has passed
+  const plan = (planId: string, amount: number, day: number, note: string, accountId = 'acc_salary') => {
+    add({ date: `${prev2}-${pad(day)}`, type: 'plan', amount, accountId, note, planId });
+    add({ date: `${prev}-${pad(day)}`, type: 'plan', amount, accountId, note, planId });
+    add(onDay(day) ? { date: onDay(day)!, type: 'plan', amount, accountId, note, planId } : null);
+  };
+  plan('sch_nifty', 10000, 2, 'Nifty 50 SIP');
+  plan('sch_rd', 5000, 8, 'Recurring deposit');
+  plan('sch_ppf', 4000, 20, 'PPF');
+  // money moved into a goal, which is not an expense
+  add({ date: `${prev}-10`, type: 'plan', amount: 6000, accountId: 'acc_salary', note: 'Goa trip', planId: 'goal_goa' });
+  add(onDay(10) ? { date: onDay(10)!, type: 'plan', amount: 6000, accountId: 'acc_salary', note: 'Goa trip', planId: 'goal_goa' } : null);
+  // borrowed from people: one repaid in part, one with interest
+  add({ date: `${prev}-20`, type: 'borrow', amount: 20000, accountId: 'acc_salary', note: 'Borrowed from Rohan (friend)', borrowId: 'bor_rohan' });
+  add({ date: back(6), type: 'repay', amount: 5000, accountId: 'acc_upi', note: 'Repaid Rohan (friend)', borrowId: 'bor_rohan' });
+  add({ date: `${prev2}-15`, type: 'borrow', amount: 30000, accountId: 'acc_salary', note: 'Borrowed from Suresh (family friend)', borrowId: 'bor_suresh' });
   add({ date: `${prev}-15`, type: 'transfer', amount: 20000, accountId: 'acc_salary', toAccountId: 'acc_savings', note: 'Monthly savings' });
   add({ date: `${prev}-25`, type: 'transfer', amount: 18000, accountId: 'acc_salary', toAccountId: 'acc_rewards', note: 'Card payment' });
 
   // this month
-  add(onDay(2) ? { date: onDay(2)!, type: 'invest', amount: 10000, accountId: 'acc_salary', note: 'Nifty 50 SIP' } : null);
   add(exp(back(0), 640, 'acc_rewards', 'cat_dining', 'Zomato'));
   add(exp(back(1), 2840, 'acc_upi', 'cat_groceries', 'BigBasket'));
   add(exp(back(2), 420, 'acc_upi', 'cat_transport', 'Uber'));
@@ -137,9 +150,22 @@ export function makeSample(today: string): AppState {
     { id: 'rem_gym', title: 'Gym membership', amount: 1800, kind: 'bill', repeat: 'monthly', dueDay: 12 },
     { id: 'rem_net', title: 'Broadband', amount: 999, kind: 'bill', repeat: 'monthly', dueDay: 24 },
     { id: 'rem_ins', title: 'Health insurance premium', amount: 24500, kind: 'bill', repeat: 'once', dueDay: 1, date: inDays(16) },
-    { id: 'rem_sip', title: 'Nifty 50 SIP', amount: 10000, kind: 'sip', repeat: 'monthly', dueDay: 2 },
   ];
   s.reminders = reminders;
+
+  // ----- schemes and borrowings
+  const schemes: Scheme[] = [
+    { id: 'sch_nifty', name: 'Nifty 50 index fund SIP', kind: 'sip', monthly: 10000, dueDay: 2, accountId: 'acc_salary', opening: 120000, value: 168400, valueAt: today, expected: 12, started: `${addMonths(cur, -14)}-02` },
+    { id: 'sch_rd', name: 'Recurring deposit', kind: 'rd', monthly: 5000, dueDay: 8, accountId: 'acc_salary', opening: 60000, expected: 7, started: `${addMonths(cur, -12)}-08` },
+    { id: 'sch_ppf', name: 'PPF', kind: 'ppf', monthly: 4000, dueDay: 20, accountId: 'acc_salary', opening: 240000, value: 262000, valueAt: `${prev}-28`, expected: 7.1, started: `${addMonths(cur, -30)}-20` },
+  ];
+  // The typed values were taken at the dates below, so only instalments recorded after them are added on top.
+  for (const sc of schemes) if (sc.value !== undefined && sc.valueAt) sc.valueMoved = txns.filter((t) => t.type === 'plan' && t.planId === sc.id && t.date <= sc.valueAt!).reduce((a, t) => a + t.amount, 0);
+  s.schemes = schemes;
+  s.borrowings = [
+    { id: 'bor_rohan', who: 'Rohan (friend)', amount: 20000, rate: 0, date: `${prev}-20`, due: inDays(18), note: 'For the security deposit' },
+    { id: 'bor_suresh', who: 'Suresh (family friend)', amount: 30000, rate: 12, date: `${prev2}-15`, due: `${addMonths(cur, 2)}-10` },
+  ];
 
   // ----- goals
   s.goals = [

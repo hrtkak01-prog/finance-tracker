@@ -23,6 +23,8 @@ export function migrate(raw: unknown, today: string): AppState {
     loans: arr(raw.loans, base.loans),
     reminders: arr(raw.reminders, base.reminders),
     goals: arr(raw.goals, base.goals),
+    schemes: arr(raw.schemes, base.schemes),
+    borrowings: arr(raw.borrowings, base.borrowings),
     trades: arr(raw.trades, base.trades),
     prices: obj(raw.prices, base.prices),
     paid: obj(raw.paid, base.paid),

@@ -304,11 +304,15 @@ function Reminders() {
       {!o.paid && o.source === 'loan' ? <Btn label="Pay EMI" small icon="check" onPress={() => router.push(`/loan?id=${o.refId}&pay=1`)} /> : null}
       {!o.paid && o.source === 'card' ? <Btn label="Pay card" small icon="card" onPress={() => router.push(`/txn?type=transfer&to=${o.refId}`)} /> : null}
       {!o.paid && o.source === 'salary' ? <Btn label="Record salary" small icon="check" onPress={() => router.push('/salary?record=1')} /> : null}
-      {!o.paid && (o.source === 'reminder' || o.source === 'card') ? <Btn label="Mark paid" small kind={o.source === 'card' ? 'outline' : 'primary'} icon="check" onPress={() => a.setPaid(o.key, true)} /> : null}
-      {o.paid && o.source !== 'loan' && o.source !== 'salary' ? <Btn label="Undo paid" small kind="outline" onPress={() => a.setPaid(o.key, false)} /> : null}
+      {!o.paid && o.source === 'scheme' ? <Btn label="Record instalment" small icon="check" onPress={() => router.push(`/scheme?id=${o.refId}&pay=1`)} /> : null}
+      {!o.paid && o.source === 'borrow' ? <Btn label="Repay" small icon="check" onPress={() => router.push(`/borrow?id=${o.refId}&pay=1`)} /> : null}
+      {!o.paid && (o.source === 'reminder' || o.source === 'card' || o.source === 'scheme') ? <Btn label="Mark paid" small kind={o.source === 'reminder' ? 'primary' : 'outline'} icon="check" onPress={() => a.setPaid(o.key, true)} /> : null}
+      {o.paid && o.source !== 'loan' && o.source !== 'salary' && o.source !== 'borrow' && (o.source !== 'scheme' || s.paid[o.key]) ? <Btn label="Undo paid" small kind="outline" onPress={() => a.setPaid(o.key, false)} /> : null}
       <Btn label={o.alert ? 'Alerts on' : 'Alerts off'} small kind="outline" icon="bell" onPress={() => a.toggleMute(o.refId)} />
       {o.source === 'reminder' ? <Btn label="Edit" small kind="outline" icon="edit" onPress={() => router.push(`/reminder?id=${o.refId}`)} /> : null}
       {o.source === 'loan' ? <Btn label="Edit loan" small kind="outline" icon="edit" onPress={() => router.push(`/loan?id=${o.refId}`)} /> : null}
+      {o.source === 'scheme' ? <Btn label="Edit scheme" small kind="outline" icon="edit" onPress={() => router.push(`/scheme?id=${o.refId}`)} /> : null}
+      {o.source === 'borrow' ? <Btn label="Open" small kind="outline" icon="edit" onPress={() => router.push(`/borrow?id=${o.refId}`)} /> : null}
     </View>
   );
 
@@ -335,7 +339,7 @@ function Reminders() {
         <NotificationSettings />
       </Card>
       {list.length === 0 ? (
-        <Empty icon="bell" title="Nothing to remind you about" body="Add your bills, subscriptions and SIPs. Card dues, loan EMIs and salary show up here automatically once you add them." action="Add a reminder" onAction={() => router.push('/reminder')} />
+        <Empty icon="bell" title="Nothing to remind you about" body="Add your bills and subscriptions. Card dues, loan EMIs, scheme instalments, money to pay back and salary show up here automatically once you add them." action="Add a reminder" onAction={() => router.push('/reminder')} />
       ) : (
         <>
           {group('Overdue', overdue, C.danger)}

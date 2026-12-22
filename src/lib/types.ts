@@ -30,8 +30,12 @@ export type Category = {
   budget: number;
 };
 
-/** 'invest' moves money out of an account into investments (SIP, shares, crypto). */
-export type TxnType = 'expense' | 'income' | 'transfer' | 'invest';
+/**
+ * 'invest' moves money out of an account into shares or crypto.
+ * 'plan' moves money out of an account into a scheme (SIP, RD, PPF...) or a goal. It is not an expense.
+ * 'borrow' is money coming in that you owe back, and 'repay' is paying it back. Neither is income or an expense.
+ */
+export type TxnType = 'expense' | 'income' | 'transfer' | 'invest' | 'plan' | 'borrow' | 'repay';
 
 export type Txn = {
   id: string;
@@ -48,6 +52,54 @@ export type Txn = {
   loanId?: string;
   /** Part of an EMI that reduced the loan balance, so deleting the payment can put it back. */
   loanPrincipal?: number;
+  /** For type 'plan': the scheme or goal the money went into. */
+  planId?: string;
+  /** Set on money borrowed, repaid, or interest paid for a borrowing. */
+  borrowId?: string;
+};
+
+export type SchemeKind = 'sip' | 'rd' | 'ppf' | 'nps' | 'fd' | 'gold' | 'chit' | 'other';
+
+/** A monthly investment plan or savings scheme: a mutual fund SIP, recurring deposit, PPF and so on. */
+export type Scheme = {
+  id: string;
+  name: string;
+  kind: SchemeKind;
+  /** Planned amount each month. 0 for a scheme without a monthly instalment. */
+  monthly: number;
+  dueDay: number;
+  /** Account the instalment usually comes from. */
+  accountId?: string;
+  /** Amount already put in before you started tracking it here. */
+  opening: number;
+  /** A value you typed in, as of `valueAt`. Instalments recorded after that are added on top. */
+  value?: number;
+  valueAt?: string;
+  /** How much had been moved into the scheme when `value` was typed, so only newer instalments are added on top. */
+  valueMoved?: number;
+  /** Expected yearly return in percent. Only used for the growth estimate. */
+  expected?: number;
+  /** YYYY-MM-DD of the first instalment. */
+  started: string;
+  /** YYYY-MM after which no more instalments are due. */
+  endMonth?: string;
+  paused?: boolean;
+  created?: string;
+};
+
+/** Money borrowed from a person or lender outside your cards and loans. */
+export type Borrowing = {
+  id: string;
+  who: string;
+  amount: number;
+  /** Simple interest, percent a year. 0 for none. */
+  rate: number;
+  /** YYYY-MM-DD borrowed on. */
+  date: string;
+  /** YYYY-MM-DD to pay back by. */
+  due?: string;
+  note?: string;
+  created?: string;
 };
 
 export type Loan = {
@@ -125,7 +177,7 @@ export type Settings = {
   hideBalances: boolean;
   appLock: boolean;
   notifications: boolean;
-  modules: { emi: boolean; salary: boolean; goals: boolean; stocks: boolean; crypto: boolean };
+  modules: { emi: boolean; salary: boolean; goals: boolean; stocks: boolean; crypto: boolean; schemes: boolean };
 };
 
 export type AppState = {
@@ -139,6 +191,8 @@ export type AppState = {
   loans: Loan[];
   reminders: Reminder[];
   goals: Goal[];
+  schemes: Scheme[];
+  borrowings: Borrowing[];
   trades: Trade[];
   prices: Record<string, PriceInfo>;
   /** Occurrence keys marked as paid. */

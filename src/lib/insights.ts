@@ -1,4 +1,4 @@
-import { balances, budgetFor, cardInfo, debtList, goalProgress, isLiquid, totalEmi } from './derive';
+import { balances, budgetFor, cardInfo, debtList, effectiveGoals, goalProgress, isLiquid, totalEmi } from './derive';
 import { monthKey } from './dates';
 import type { AppState } from './types';
 
@@ -10,7 +10,7 @@ export function insights(s: AppState, today: string, money: (n: number) => strin
   const bal = balances(s);
   const mk = monthKey(today);
 
-  const debts = debtList(s, bal);
+  const debts = debtList(s, bal, today);
   const worst = debts.filter((d) => d.apr >= 18).sort((a, b) => b.apr - a.apr)[0];
   if (worst) {
     out.push({
@@ -69,7 +69,8 @@ export function insights(s: AppState, today: string, money: (n: number) => strin
     }
   }
 
-  const behind = s.goals.map((g) => ({ g, p: goalProgress(g, mk) })).filter((x) => !x.p.done && !x.p.onTrack && x.p.left > 0)[0];
+  const goals = effectiveGoals(s);
+  const behind = goals.map((g) => ({ g, p: goalProgress(g, mk) })).filter((x) => !x.p.done && !x.p.onTrack && x.p.left > 0)[0];
   if (behind) {
     out.push({
       id: `goal-${behind.g.id}`,
@@ -83,7 +84,7 @@ export function insights(s: AppState, today: string, money: (n: number) => strin
   }
 
   const savings = s.accounts.filter((a) => a.kind === 'savings').reduce((a, x) => a + (bal[x.id] ?? 0), 0);
-  const earmarked = s.goals.reduce((a, g) => a + g.saved, 0);
+  const earmarked = goals.reduce((a, g) => a + g.saved, 0);
   const idle = savings - earmarked;
   if (idle >= 10000 && s.goals.length > 0) {
     out.push({

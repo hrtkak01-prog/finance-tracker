@@ -1,8 +1,8 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
-import { addMonths, dueOn, durationLabel, monthKey, monthLabel, ordinal, shortDate } from '@/lib/dates';
-import { balances, cardInfo, debtList, owed, totalEmi, occurrences } from '@/lib/derive';
+import { addMonths, dueOn, durationLabel, monthKey, monthLabel, ordinal, relativeDays, shortDate } from '@/lib/dates';
+import { balances, borrowStatus, borrowedTotal, cardInfo, debtList, owed, shortfall, totalEmi, occurrences } from '@/lib/derive';
 import { amortByYear, emiCalc, monthsLeft, orderByApr, orderByBalance, prepayEffect, simulatePayoff } from '@/lib/finance';
 import type { Strategy } from '@/lib/types';
 import { useStore } from '@/store';
@@ -27,7 +27,7 @@ export default function Credit() {
     ...(s.settings.modules.emi ? [{ key: 'emi' as Tab, label: 'EMI planner' }] : []),
   ];
   return (
-    <Screen title="Credit" subtitle="Cards, loans and how to clear them" header={<Segmented options={tabs} value={tab} onChange={setTab} />} fab={tab === 'overview' ? { label: 'Add card or loan', onPress: () => router.push('/loan') } : undefined}>
+    <Screen title="Credit" subtitle="Cards, loans, borrowing and how to clear them" header={<Segmented options={tabs} value={tab} onChange={setTab} />} fab={tab === 'overview' ? { label: 'Add card or loan', onPress: () => router.push('/loan') } : undefined}>
       {tab === 'overview' ? <Overview /> : tab === 'priority' ? <Priority /> : <EmiPlanner />}
     </Screen>
   );
@@ -42,13 +42,17 @@ function Overview() {
   const cardDebt = cards.reduce((x, a) => x + owed(bal[a.id] ?? 0), 0);
   const limit = cards.reduce((x, a) => x + (a.limit ?? 0), 0);
   const loanDebt = s.loans.reduce((x, l) => x + l.outstanding, 0);
-  const upcoming = occurrences(s, today, 30).filter((o) => !o.paid && !o.income && (o.source === 'card' || o.source === 'loan')).slice(0, 6);
+  const borrowDebt = borrowedTotal(s, today);
+  const flow = shortfall(s, today, 30);
+  const upcoming = occurrences(s, today, 30).filter((o) => !o.paid && !o.income && (o.source === 'card' || o.source === 'loan' || o.source === 'borrow')).slice(0, 6);
+  const owing = s.borrowings.map((b) => ({ b, st: borrowStatus(s.txns, b, today) })).sort((x, y) => Number(y.st.outstanding > 0.5) - Number(x.st.outstanding > 0.5) || (x.b.due ?? '9999') .localeCompare(y.b.due ?? '9999'));
 
-  if (!cards.length && !s.loans.length) {
+  if (!cards.length && !s.loans.length && !s.borrowings.length) {
     return (
       <>
         <Empty icon="card" title="No cards or loans yet" body="Add your credit cards and loans to see utilisation, minimum dues, EMI schedules and the best order to repay them." action="Add a loan" onAction={() => router.push('/loan')} />
         <Btn label="Add a credit card" kind="outline" icon="card" onPress={() => router.push('/account?kind=card')} />
+        <Btn label="Record money I borrowed" kind="outline" icon="user" onPress={() => router.push('/borrow')} />
       </>
     );
   }
@@ -56,12 +60,34 @@ function Overview() {
     <>
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <StatTile label="Card balance" value={money(cardDebt)} sub={limit > 0 ? `${Math.round((cardDebt / limit) * 100)}% of ${money(limit)}` : undefined} />
-        <StatTile label="Loans left" value={money(loanDebt)} sub={`${s.loans.length} ${s.loans.length === 1 ? 'loan' : 'loans'}`} />
+        <StatTile label="Loans left" value={money(loanDebt)} sub={`${s.loans.length} ${s.loans.length === 1 ? 'loan' : 'loans'} · ${money(totalEmi(s))}/mo${s.salary.amount > 0 ? ` (${Math.round((totalEmi(s) / s.salary.amount) * 100)}% of salary)` : ''}`} />
       </View>
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        <StatTile label="Monthly EMIs" value={money(totalEmi(s))} sub={s.salary.amount > 0 ? `${Math.round((totalEmi(s) / s.salary.amount) * 100)}% of salary` : undefined} />
-        <StatTile label="Total debt" value={money(cardDebt + loanDebt)} />
+        <StatTile label="Borrowed" value={money(borrowDebt)} sub={owing.filter((x) => x.st.outstanding > 0.5).length ? `from ${owing.filter((x) => x.st.outstanding > 0.5).length} ${owing.filter((x) => x.st.outstanding > 0.5).length === 1 ? 'person' : 'people'}` : 'Nobody to repay'} />
+        <StatTile label="Total debt" value={money(cardDebt + loanDebt + borrowDebt)} />
       </View>
+
+      {flow.short > 0 ? (
+        <Card tint={C.clayBg} style={{ gap: 8 }}>
+          <T v="h3" color={C.clay}>
+            You may need to borrow {money(Math.ceil(flow.afterSavings > 0 ? flow.afterSavings : flow.short))}
+          </T>
+          <T v="small" color={C.clay}>
+            Cash on hand {money(flow.cash)} against {money(flow.dues)} due in the next 30 days{flow.income > 0 ? ` (${money(flow.income)} of income still to come)` : ''}. You would run short{flow.shortDate ? ` around ${shortDate(flow.shortDate)}` : ''} by {money(Math.ceil(flow.short))}.{' '}
+            {flow.afterSavings <= 0 ? `Your savings accounts (${money(flow.savings)}) could cover it instead.` : flow.savings > 0 ? `Savings of ${money(flow.savings)} would still leave ${money(Math.ceil(flow.afterSavings))} short.` : ''}
+          </T>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Btn label="Record borrowing" small icon="down" onPress={() => router.push(`/borrow?need=${Math.ceil(flow.afterSavings > 0 ? flow.afterSavings : flow.short)}`)} />
+            <Btn label="See what is due" small kind="outline" onPress={() => router.push('/plan?tab=reminders')} />
+          </View>
+        </Card>
+      ) : flow.dues > 0 ? (
+        <Card tint={C.greenBg}>
+          <T v="small" color={C.green}>
+            Cash on hand covers the {money(flow.dues)} due in the next 30 days. {money(Math.max(0, flow.end))} would be left. No borrowing needed.
+          </T>
+        </Card>
+      ) : null}
 
       <SectionHead title="Credit cards" action="Add card" onAction={() => router.push('/account?kind=card')} />
       {cards.length === 0 ? (
@@ -150,6 +176,46 @@ function Overview() {
         })
       )}
 
+      <SectionHead title="Borrowed from people" action="Add" onAction={() => router.push('/borrow')} />
+      {owing.length === 0 ? (
+        <Card style={{ gap: 10 }}>
+          <T v="small">Money you borrowed from friends, family or lenders. Track who, how much, interest and when to pay back.</T>
+          <View style={{ flexDirection: 'row' }}>
+            <Btn label="Record borrowed money" icon="plus" small kind="soft" onPress={() => router.push('/borrow')} />
+          </View>
+        </Card>
+      ) : (
+        owing.map(({ b, st }) => {
+          const done = st.outstanding <= 0.5;
+          return (
+            <Card key={b.id} style={{ gap: 10 }} onPress={() => router.push(`/borrow?id=${b.id}`)}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <IconBadge name="user" tone={TONES[3]} />
+                <View style={{ flex: 1 }}>
+                  <T v="h3">{b.who}</T>
+                  <T v="small">
+                    {money(b.amount)} on {shortDate(b.date)}
+                    {b.rate > 0 ? ` · ${b.rate}% a year` : ''}
+                  </T>
+                </View>
+                {done ? <Pill label="Repaid" tone={{ fg: C.green, bg: C.greenBg }} /> : st.overdue ? <Pill label="Overdue" tone={{ fg: C.danger, bg: C.dangerBg }} /> : null}
+                <T v="h3" num>
+                  {done ? money(0) : money(st.outstanding)}
+                </T>
+              </View>
+              <ProgressBar pct={b.amount > 0 ? (st.repaid / b.amount) * 100 : 0} color={C.green} />
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <T v="tiny" style={{ flex: 1 }}>
+                  {done ? 'Fully repaid' : b.due ? (st.overdue ? `Overdue since ${shortDate(b.due)}` : `Pay back by ${shortDate(b.due)} · ${relativeDays(st.days ?? 0)}`) : 'No pay-back date'}
+                  {!done && st.interestDue > 0.5 ? ` · interest so far ${money(Math.round(st.interestDue))}` : ''}
+                </T>
+                {!done ? <Btn label="Repay" small kind="soft" onPress={() => router.push(`/borrow?id=${b.id}&pay=1`)} /> : null}
+              </View>
+            </Card>
+          );
+        })
+      )}
+
       {upcoming.length ? (
         <>
           <SectionHead title="Due in the next 30 days" />
@@ -180,7 +246,7 @@ function StatTile({ label, value, sub }: { label: string; value: string; sub?: s
 
 function Priority() {
   const { s, today, money, a } = useStore();
-  const debts = useMemo(() => debtList(s), [s]);
+  const debts = useMemo(() => debtList(s, undefined, today), [s, today]);
   const mk = monthKey(today);
   const extra = s.extraDebt;
   const strategy = s.strategy;

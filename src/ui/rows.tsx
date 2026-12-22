@@ -21,6 +21,17 @@ export function describeTxn(s: AppState, t: Txn, perspective?: string) {
       sign: perspective ? (incoming ? 1 : -1) : 0,
     };
   }
+  if (t.type === 'plan') {
+    const sc = s.schemes.find((x) => x.id === t.planId);
+    const g = s.goals.find((x) => x.id === t.planId);
+    const name = sc?.name ?? g?.name ?? 'Deleted plan';
+    return { title: t.note || `To ${name}`, sub: `${from} → ${name}`, icon: g?.icon ?? 'chart', tone: tone(4), sign: perspective ? -1 : 0 };
+  }
+  if (t.type === 'borrow' || t.type === 'repay') {
+    const who = s.borrowings.find((b) => b.id === t.borrowId)?.who ?? 'someone';
+    const inc = t.type === 'borrow';
+    return { title: t.note || (inc ? `Borrowed from ${who}` : `Repaid ${who}`), sub: `${inc ? 'Borrowed' : 'Repayment'} · ${from}`, icon: inc ? 'down' : 'up', tone: tone(3), sign: perspective ? (inc ? 1 : -1) : 0 };
+  }
   if (t.type === 'invest') return { title: t.note || 'Investment', sub: `Invested · ${from}`, icon: 'chart', tone: tone(2), sign: -1 };
   if (t.type === 'income') return { title: t.note || cat?.name || 'Income', sub: `${cat?.name ?? 'Income'} · ${from}`, icon: cat?.icon ?? 'down', tone: tone(0), sign: 1 };
   return { title: t.note || cat?.name || 'Expense', sub: `${cat?.name ?? 'Other'} · ${from}`, icon: cat?.icon ?? 'gift', tone: catTone(cat), sign: -1 };

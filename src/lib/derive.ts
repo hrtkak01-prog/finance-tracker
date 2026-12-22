@@ -1,7 +1,7 @@
 import { EMI_CAT, SALARY_CAT } from './defaults';
 import { addMonths, diffDays, dueOn, monthKey, monthsBetween } from './dates';
 import { cardMin, emiTitle, monthsLeft, type Debt } from './finance';
-import type { Account, AccountKind, AppState, AssetClass, Category, Goal, PriceInfo, Trade, Txn } from './types';
+import type { Account, AccountKind, AppState, AssetClass, Borrowing, Category, Goal, PriceInfo, Scheme, Trade, Txn } from './types';
 
 export const isLiquid = (k: AccountKind) => k === 'bank' || k === 'savings' || k === 'cash' || k === 'wallet';
 
@@ -11,8 +11,8 @@ export function balances(s: Pick<AppState, 'accounts' | 'txns'>): Record<string,
   for (const a of s.accounts) bal[a.id] = a.kind === 'card' ? -a.opening : a.opening;
   for (const t of s.txns) {
     if (bal[t.accountId] === undefined) continue;
-    if (t.type === 'expense' || t.type === 'invest') bal[t.accountId] -= t.amount;
-    else if (t.type === 'income') bal[t.accountId] += t.amount;
+    if (t.type === 'expense' || t.type === 'invest' || t.type === 'plan' || t.type === 'repay') bal[t.accountId] -= t.amount;
+    else if (t.type === 'income' || t.type === 'borrow') bal[t.accountId] += t.amount;
     else if (t.type === 'transfer') {
       bal[t.accountId] -= t.amount;
       if (t.toAccountId && bal[t.toAccountId] !== undefined) bal[t.toAccountId] += t.amount;
@@ -27,12 +27,14 @@ export type MonthStats = {
   income: number;
   spent: number;
   invested: number;
+  /** Moved into schemes and goals. Not an expense. */
+  toPlans: number;
   byCat: Record<string, number>;
   incomeByCat: Record<string, number>;
 };
 
 export function monthStats(txns: Txn[], key: string): MonthStats {
-  const st: MonthStats = { income: 0, spent: 0, invested: 0, byCat: {}, incomeByCat: {} };
+  const st: MonthStats = { income: 0, spent: 0, invested: 0, toPlans: 0, byCat: {}, incomeByCat: {} };
   for (const t of txns) {
     if (monthKey(t.date) !== key) continue;
     if (t.type === 'income') {
@@ -44,6 +46,7 @@ export function monthStats(txns: Txn[], key: string): MonthStats {
       const c = t.categoryId ?? 'cat_other';
       st.byCat[c] = (st.byCat[c] ?? 0) + t.amount;
     } else if (t.type === 'invest') st.invested += t.amount;
+    else if (t.type === 'plan') st.toPlans += t.amount;
   }
   return st;
 }
@@ -172,9 +175,103 @@ export function heldQty(trades: Trade[], asset: AssetClass, symbol: string, igno
   return h?.qty ?? 0;
 }
 
+// ---------- schemes, plans and borrowings ----------
+
+/** Money moved from accounts into one scheme or goal. */
+export const movedInto = (txns: Txn[], planId: string, after?: string) =>
+  txns.reduce((a, t) => (t.type === 'plan' && t.planId === planId && (!after || t.date > after) ? a + t.amount : a), 0);
+
+export type SchemeStatus = {
+  invested: number;
+  value: number;
+  gain: number;
+  gainPct: number;
+  /** True when a value was typed in; otherwise value is just what was invested. */
+  valued: boolean;
+  count: number;
+};
+
+export function schemeStatus(s: Pick<AppState, 'txns'>, sc: Scheme): SchemeStatus {
+  const moved = movedInto(s.txns, sc.id);
+  const invested = sc.opening + moved;
+  const valued = sc.value !== undefined;
+  // Money moved in after the value was typed is new. Prefer the amount-moved snapshot (it also covers
+  // instalments recorded the same day); fall back to dates for values saved without one.
+  const after = sc.valueMoved !== undefined ? moved - sc.valueMoved : movedInto(s.txns, sc.id, sc.valueAt ?? '9999-12-31');
+  const value = valued ? sc.value! + after : invested;
+  const gain = value - invested;
+  const count = s.txns.filter((t) => t.type === 'plan' && t.planId === sc.id).length;
+  return { invested, value, gain, gainPct: invested > 0 ? (gain / invested) * 100 : 0, valued, count };
+}
+
+export function schemeTotals(s: AppState) {
+  let invested = 0;
+  let value = 0;
+  let monthly = 0;
+  for (const sc of s.schemes) {
+    const st = schemeStatus(s, sc);
+    invested += st.invested;
+    value += st.value;
+    if (!sc.paused) monthly += sc.monthly;
+  }
+  return { invested, value, gain: value - invested, monthly };
+}
+
+/** Goals with money that was moved in from accounts added to what was saved by hand. */
+export function effectiveGoals(s: Pick<AppState, 'goals' | 'txns'>): Goal[] {
+  return s.goals.map((g) => ({ ...g, saved: g.saved + movedInto(s.txns, g.id) }));
+}
+
+export type BorrowStatus = {
+  repaid: number;
+  outstanding: number;
+  /** Simple interest earned so far on what was left owing, less interest already paid. */
+  interestDue: number;
+  interestPaid: number;
+  totalToReturn: number;
+  overdue: boolean;
+  /** Days until it is due. Negative when late. Undefined without a due date. */
+  days?: number;
+};
+
+export function borrowStatus(txns: Txn[], b: Borrowing, today: string): BorrowStatus {
+  const repays = txns.filter((t) => t.type === 'repay' && t.borrowId === b.id).sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+  const repaid = repays.reduce((a, t) => a + t.amount, 0);
+  const interestPaid = txns.filter((t) => t.type === 'expense' && t.borrowId === b.id).reduce((a, t) => a + t.amount, 0);
+  const outstanding = Math.max(0, b.amount - repaid);
+  let accrued = 0;
+  if (b.rate > 0) {
+    let principal = b.amount;
+    let from = b.date;
+    for (const r of repays) {
+      accrued += (principal * b.rate * Math.max(0, diffDays(r.date, from))) / 36500;
+      principal = Math.max(0, principal - r.amount);
+      from = r.date > from ? r.date : from;
+    }
+    accrued += (principal * b.rate * Math.max(0, diffDays(today, from))) / 36500;
+  }
+  const interestDue = Math.max(0, accrued - interestPaid);
+  const days = b.due ? diffDays(b.due, today) : undefined;
+  return { repaid, outstanding, interestDue, interestPaid, totalToReturn: outstanding + (outstanding > 0.5 ? interestDue : 0), overdue: outstanding > 0.5 && days !== undefined && days < 0, days };
+}
+
+export const borrowedTotal = (s: Pick<AppState, 'borrowings' | 'txns'>, today: string) => s.borrowings.reduce((a, b) => a + borrowStatus(s.txns, b, today).outstanding, 0);
+
+/** Spendable money (bank, cash and wallets) kept apart from savings accounts. */
+export function cashPosition(s: Pick<AppState, 'accounts'>, bal: Record<string, number>) {
+  let cash = 0;
+  let savings = 0;
+  for (const a of s.accounts) {
+    const b = bal[a.id] ?? 0;
+    if (a.kind === 'bank' || a.kind === 'cash' || a.kind === 'wallet') cash += b;
+    else if (a.kind === 'savings') savings += b;
+  }
+  return { cash, savings };
+}
+
 // ---------- net worth ----------
 
-export function netWorth(s: AppState) {
+export function netWorth(s: AppState, today: string = s.since) {
   const bal = balances(s);
   let liquid = 0;
   let other = 0;
@@ -185,12 +282,17 @@ export function netWorth(s: AppState) {
     else if (a.kind === 'asset') other += b;
     else liquid += b;
   }
+  const { cash, savings } = cashPosition(s, bal);
   const stocks = holdings(s.trades, s.prices, 'stock').value;
   const crypto = holdings(s.trades, s.prices, 'crypto').value;
+  const schemes = schemeTotals(s).value;
+  const goalPots = s.goals.reduce((a, g) => a + movedInto(s.txns, g.id), 0);
+  const plans = schemes + goalPots;
   const loanDebt = s.loans.reduce((a, l) => a + l.outstanding, 0);
-  const assets = liquid + other + stocks + crypto;
-  const debt = cardDebt + loanDebt;
-  return { liquid, other, stocks, crypto, assets, cardDebt, loanDebt, debt, net: assets - debt, bal };
+  const borrowDebt = borrowedTotal(s, today);
+  const assets = liquid + other + stocks + crypto + plans;
+  const debt = cardDebt + loanDebt + borrowDebt;
+  return { liquid, cash, savings, other, stocks, crypto, plans, assets, cardDebt, loanDebt, borrowDebt, debt, net: assets - debt, bal };
 }
 
 export function cardInfo(a: Account, signedBalance: number) {
@@ -213,7 +315,7 @@ export function goalProgress(g: Goal, todayKey: string) {
 export type Occurrence = {
   key: string;
   refId: string;
-  source: 'card' | 'loan' | 'reminder' | 'salary';
+  source: 'card' | 'loan' | 'reminder' | 'salary' | 'scheme' | 'borrow';
   kind: 'card' | 'emi' | 'bill' | 'sip' | 'other' | 'salary';
   title: string;
   amount: number;
@@ -282,6 +384,24 @@ export function occurrences(s: AppState, today: string, horizon = 45): Occurrenc
     }
   }
 
+  for (const sc of s.schemes) {
+    if (sc.paused || sc.monthly <= 0) continue;
+    for (let m = -1; m <= 2; m++) {
+      const mk = addMonths(m0, m);
+      if (mk < monthKey(sc.started) || (sc.endMonth && mk > sc.endMonth)) continue;
+      const key = `${sc.id}:${mk}`;
+      const paid = !!s.paid[key] || s.txns.some((t) => t.type === 'plan' && t.planId === sc.id && monthKey(t.date) === mk);
+      push({ key, refId: sc.id, source: 'scheme', kind: 'sip', title: sc.name, amount: sc.monthly, due: dueOn(mk, sc.dueDay), paid, income: false }, sc.created);
+    }
+  }
+
+  for (const b of s.borrowings) {
+    if (!b.due) continue;
+    const st = borrowStatus(s.txns, b, today);
+    if (st.outstanding <= 0.5) continue;
+    push({ key: `${b.id}:${b.due}`, refId: b.id, source: 'borrow', kind: 'other', title: `Repay ${b.who}`, amount: st.outstanding, due: b.due, paid: false, income: false }, b.created);
+  }
+
   if (s.salary.amount > 0) {
     for (let m = -1; m <= 2; m++) {
       const mk = addMonths(m0, m);
@@ -303,7 +423,7 @@ export function nextUnpaid(s: AppState, today: string, refId: string) {
 // ---------- debts ----------
 
 /** Everything you owe, in the shape the payoff planner wants. */
-export function debtList(s: AppState, bal = balances(s)): Debt[] {
+export function debtList(s: AppState, bal = balances(s), today?: string): Debt[] {
   const out: Debt[] = [];
   for (const a of s.accounts) {
     if (a.kind !== 'card') continue;
@@ -311,7 +431,58 @@ export function debtList(s: AppState, bal = balances(s)): Debt[] {
     if (o > 0.5) out.push({ id: a.id, name: a.name, balance: o, apr: a.apr ?? 0, kind: 'card' });
   }
   for (const l of s.loans) if (l.outstanding > 0.5) out.push({ id: l.id, name: l.name, balance: l.outstanding, apr: l.apr, kind: 'loan', emi: l.emi });
+  for (const b of s.borrowings) {
+    const st = borrowStatus(s.txns, b, today ?? b.date);
+    if (st.outstanding <= 0.5) continue;
+    // No fixed instalments, so assume it is cleared evenly by the due date, or over a year without one.
+    const months = b.due && today ? Math.max(1, monthsBetween(monthKey(today), monthKey(b.due))) : 12;
+    out.push({ id: b.id, name: `${b.who} (borrowed)`, balance: st.outstanding, apr: b.rate, kind: 'borrow', emi: Math.ceil(st.outstanding / months) });
+  }
   return out;
 }
 
 export const totalEmi = (s: AppState) => s.loans.filter((l) => l.outstanding > 0.5).reduce((a, l) => a + l.emi, 0);
+
+// ---------- cash flow check ----------
+
+export type Shortfall = {
+  cash: number;
+  savings: number;
+  /** Unpaid bills, EMIs, card dues, instalments and repayments in the window. */
+  dues: number;
+  /** Salary and other income still expected in the window. */
+  income: number;
+  /** Cash after everything in the window has gone out and come in. */
+  end: number;
+  /** The most you would be short at the lowest point. 0 when cash always covers it. */
+  short: number;
+  shortDate?: string;
+  /** What is still short even after using savings. */
+  afterSavings: number;
+};
+
+/** Walks the next `days` days of dues and income against cash on hand to see if borrowing may be needed. */
+export function shortfall(s: AppState, today: string, days = 30): Shortfall {
+  const bal = balances(s);
+  const { cash, savings } = cashPosition(s, bal);
+  const events = occurrences(s, today, days)
+    .filter((o) => !o.paid && o.days <= days)
+    .map((o) => ({ date: o.overdue ? today : o.due, delta: o.income ? o.amount : -o.amount }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : b.delta - a.delta));
+  let run = cash;
+  let low = cash;
+  let shortDate: string | undefined;
+  let dues = 0;
+  let income = 0;
+  for (const e of events) {
+    run += e.delta;
+    if (e.delta < 0) dues -= e.delta;
+    else income += e.delta;
+    if (run < low) {
+      low = run;
+      if (run < 0 && !shortDate) shortDate = e.date;
+    }
+  }
+  const short = Math.max(0, -low);
+  return { cash, savings, dues, income, end: run, short, shortDate, afterSavings: Math.max(0, short - Math.max(0, savings)) };
+}

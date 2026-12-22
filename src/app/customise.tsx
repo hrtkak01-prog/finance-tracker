@@ -15,6 +15,7 @@ import { C, catTone } from '@/ui/theme';
 const MODULES: { key: keyof Settings['modules']; title: string; sub: string; icon: string }[] = [
   { key: 'emi', title: 'Loans and EMI planner', sub: 'EMI reminders, affordability and prepayment', icon: 'bank' },
   { key: 'salary', title: 'Salary plan', sub: 'Salary credit, split and history', icon: 'brief' },
+  { key: 'schemes', title: 'Schemes and SIPs', sub: 'Monthly investments, RDs, PPF and more', icon: 'repeat' },
   { key: 'goals', title: 'Savings goals', sub: 'Targets with monthly plans', icon: 'target' },
   { key: 'stocks', title: 'Stocks', sub: 'Holdings, average cost and profit', icon: 'chart' },
   { key: 'crypto', title: 'Crypto ledger', sub: 'Buys, sells, rewards and realised profit', icon: 'btc' },

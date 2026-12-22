@@ -9,7 +9,7 @@ export default function TabsLayout() {
   const { s } = useStore();
   const insets = useSafeAreaInsets();
   const m = s.settings.modules;
-  const showWealth = m.goals || m.stocks || m.crypto;
+  const showWealth = m.goals || m.stocks || m.crypto || m.schemes;
   const bottom = Math.max(insets.bottom, Platform.OS === 'android' ? 8 : 0);
   return (
     <Tabs

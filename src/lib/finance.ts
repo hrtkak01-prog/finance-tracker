@@ -68,7 +68,7 @@ export function cardMin(owed: number): number {
   return Math.min(owed, Math.max(Math.round(owed * 0.05), 100));
 }
 
-export type Debt = { id: string; name: string; balance: number; apr: number; kind: 'card' | 'loan'; emi?: number };
+export type Debt = { id: string; name: string; balance: number; apr: number; kind: 'card' | 'loan' | 'borrow'; emi?: number };
 
 const minPay = (d: Debt, b: number) => (d.kind === 'card' ? cardMin(b) : Math.min(d.emi ?? 0, b));
 
@@ -132,4 +132,16 @@ export const orderByBalance = (debts: Debt[]) => debts.slice().sort((a, b) => a.
 export function principalPart(outstanding: number, aprPct: number, payment: number): number {
   const interest = (outstanding * aprPct) / 1200;
   return Math.max(0, Math.min(outstanding, payment - interest));
+}
+
+/**
+ * What a monthly investment could grow to. Instalments go in at the start of each month and the
+ * yearly rate compounds monthly. An estimate only; real returns vary.
+ */
+export function futureValue(current: number, monthly: number, aprPct: number, months: number): number {
+  const r = aprPct / 1200;
+  if (months <= 0) return current;
+  if (r === 0) return current + monthly * months;
+  const g = Math.pow(1 + r, months);
+  return current * g + monthly * ((g - 1) / r) * (1 + r);
 }

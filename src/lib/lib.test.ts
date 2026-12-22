@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addMonths, diffDays, dueOn, monthsBetween, ordinal, todayStr } from './dates';
-import { balances, budgetFor, debtList, goalProgress, heldQty, holdings, monthStats, needsWantsSave, netWorth, occurrences, rebalanceSuggestion, totalEmi } from './derive';
+import { balances, borrowStatus, budgetFor, cashPosition, debtList, effectiveGoals, goalProgress, heldQty, holdings, monthStats, needsWantsSave, netWorth, occurrences, rebalanceSuggestion, schemeStatus, shortfall, totalEmi } from './derive';
 import { insights } from './insights';
 import { planNotifications } from './notify';
-import { addTxn, deleteAccount, deleteCategory, moveBudget, payEmi, recordSalary, removeTxn } from './mutations';
+import { addBorrowing, addTxn, deleteAccount, deleteBorrowing, deleteCategory, deleteGoalSafe, deleteScheme, moveBudget, payEmi, recordSalary, removeTxn, repayBorrowing } from './mutations';
 import { exportBackup, migrate, parseBackup } from './persist';
 import { adjustSplit } from './split';
-import { amortByYear, cardMin, emiCalc, monthsLeft, orderByApr, orderByBalance, prepayEffect, principalPart, simulatePayoff, type Debt } from './finance';
+import { amortByYear, cardMin, emiCalc, futureValue, monthsLeft, orderByApr, orderByBalance, prepayEffect, principalPart, simulatePayoff, type Debt } from './finance';
 import { fmt, fmtQty, fmtShort, groupDigits, parseAmount } from './money';
 import { makeSample } from './sample';
 import { emptyState } from './defaults';
-import type { Trade } from './types';
+import type { Scheme, Trade } from './types';
 
 test('money formatting uses Indian grouping and handles negatives', () => {
   assert.equal(groupDigits('1234567', true), '12,34,567');
@@ -388,4 +388,192 @@ test('a loan or reminder added mid-month does not show earlier due dates as over
   // the same items without a creation date fall back to when tracking began, so a missed EMI is flagged
   s.loans[0].created = undefined;
   assert.ok(occurrences(s, '2026-12-20').some((o) => o.source === 'loan' && o.overdue && o.due === '2026-12-05'));
+});
+
+
+// ---------------------------------------------------------------- schemes, plan transfers, borrowing
+
+const basics = (today = '2026-12-10') => {
+  const s = emptyState('2026-12-01');
+  s.accounts = [
+    { id: 'bank', name: 'Bank', kind: 'bank', opening: 50000 },
+    { id: 'sav', name: 'Savings', kind: 'savings', opening: 20000 },
+    { id: 'cash', name: 'Cash', kind: 'cash', opening: 5000 },
+  ];
+  void today;
+  return s;
+};
+const sip: Scheme = { id: 'sch', name: 'Index SIP', kind: 'sip', monthly: 5000, dueDay: 12, accountId: 'bank', opening: 10000, started: '2026-06-12' };
+
+test('moving money to a scheme is not an expense and does not change net worth', () => {
+  const s = basics();
+  s.schemes = [sip];
+  const before = netWorth(s, '2026-12-10');
+  const next = addTxn(s, { id: 't1', date: '2026-12-10', type: 'plan', amount: 5000, accountId: 'bank', note: 'SIP', planId: 'sch' }, '2026-12-10');
+  assert.equal(balances(next).bank, 45000);
+  const st = monthStats(next.txns, '2026-12');
+  assert.equal(st.spent, 0);
+  assert.equal(st.toPlans, 5000);
+  const after = netWorth(next, '2026-12-10');
+  assert.equal(after.net, before.net, 'cash goes down by what the scheme gains');
+  assert.equal(after.cash, before.cash - 5000);
+  assert.equal(after.plans, before.plans + 5000);
+  assert.equal(schemeStatus(next, sip).invested, 15000);
+  assert.equal(schemeStatus(next, sip).value, 15000, 'no typed value: worth what was put in');
+  assert.equal(removeTxn(next, 't1').txns.length, 0);
+});
+
+test('a typed scheme value gets later instalments added on top', () => {
+  const s = basics();
+  const sc: Scheme = { ...sip, value: 14000, valueAt: '2026-11-30' };
+  s.schemes = [sc];
+  let next = addTxn(s, { id: 'a', date: '2026-11-30', type: 'plan', amount: 5000, accountId: 'bank', note: '', planId: 'sch' }, '2026-12-01');
+  next = addTxn(next, { id: 'b', date: '2026-12-12', type: 'plan', amount: 5000, accountId: 'bank', note: '', planId: 'sch' }, '2026-12-12');
+  const st = schemeStatus(next, sc);
+  assert.equal(st.invested, 20000);
+  assert.equal(st.value, 19000, 'typed value already included the first instalment, the second is added');
+  assert.equal(st.gain, -1000);
+  assert.ok(st.valued);
+});
+
+test('scheme instalments appear as reminders and are ticked off by recording them', () => {
+  const s = basics();
+  s.schemes = [{ ...sip, created: '2026-12-01' }];
+  let occ = occurrences(s, '2026-12-10').filter((o) => o.source === 'scheme');
+  assert.equal(occ[0].due, '2026-12-12');
+  assert.equal(occ[0].kind, 'sip');
+  assert.equal(occ[0].paid, false);
+  const next = addTxn(s, { id: 'x', date: '2026-12-11', type: 'plan', amount: 5000, accountId: 'bank', note: '', planId: 'sch' }, '2026-12-11');
+  occ = occurrences(next, '2026-12-11').filter((o) => o.source === 'scheme');
+  assert.equal(occ.find((o) => o.due === '2026-12-12')!.paid, true);
+  // paused or ended schemes stop asking
+  assert.equal(occurrences({ ...s, schemes: [{ ...s.schemes[0], paused: true }] }, '2026-12-10').filter((o) => o.source === 'scheme').length, 0);
+  assert.equal(occurrences({ ...s, schemes: [{ ...s.schemes[0], endMonth: '2026-12' }] }, '2026-12-10').filter((o) => o.source === 'scheme').every((o) => o.due.startsWith('2026-12')), true);
+});
+
+test('money moved into a goal counts towards it and returns if the goal is deleted', () => {
+  const s = basics();
+  s.goals = [{ id: 'g', name: 'Trip', target: 50000, saved: 10000, deadline: '2027-06', icon: 'plane', plan: 5000 }];
+  const next = addTxn(s, { id: 'p', date: '2026-12-05', type: 'plan', amount: 4000, accountId: 'bank', note: '', planId: 'g' }, '2026-12-05');
+  assert.equal(effectiveGoals(next)[0].saved, 14000);
+  assert.equal(next.goals[0].saved, 10000, 'the by-hand amount is untouched');
+  assert.equal(balances(next).bank, 46000);
+  const gone = deleteGoalSafe(next, 'g');
+  assert.equal(balances(gone).bank, 50000);
+  const sch = deleteScheme({ ...next, schemes: [sip], txns: [...next.txns, { id: 'q', date: '2026-12-06', type: 'plan', amount: 1000, accountId: 'bank', note: '', planId: 'sch' }] }, 'sch');
+  assert.equal(sch.txns.length, 1);
+});
+
+test('cash on hand leaves savings accounts and cards out', () => {
+  const s = basics();
+  s.accounts.push({ id: 'cc', name: 'Card', kind: 'card', opening: 8000, limit: 50000, apr: 36, dueDay: 20 });
+  const c = cashPosition(s, balances(s));
+  assert.equal(c.cash, 55000);
+  assert.equal(c.savings, 20000);
+  const nw = netWorth(s, '2026-12-10');
+  assert.equal(nw.cash, 55000);
+  assert.equal(nw.liquid, 75000);
+});
+
+test('borrowed money is a debt, not income, and repayments are not expenses', () => {
+  const s0 = basics();
+  const before = netWorth(s0, '2026-12-10');
+  let s = addBorrowing(s0, { id: 'b', who: 'Rohan', amount: 20000, rate: 0, date: '2026-12-02', due: '2026-12-28' }, 'bank');
+  assert.equal(balances(s).bank, 70000);
+  let nw = netWorth(s, '2026-12-10');
+  assert.equal(nw.borrowDebt, 20000);
+  assert.equal(nw.net, before.net, 'cash up, debt up: net worth unchanged');
+  assert.equal(monthStats(s.txns, '2026-12').income, 0);
+  s = repayBorrowing(s, 'b', 'bank', '2026-12-09', 5000);
+  assert.equal(balances(s).bank, 65000);
+  assert.equal(monthStats(s.txns, '2026-12').spent, 0);
+  const st = borrowStatus(s.txns, s.borrowings[0], '2026-12-10');
+  assert.equal(st.outstanding, 15000);
+  assert.equal(st.repaid, 5000);
+  assert.equal(st.days, 18);
+  // can never repay more than is owed
+  s = repayBorrowing(s, 'b', 'bank', '2026-12-10', 99999);
+  assert.equal(borrowStatus(s.txns, s.borrowings[0], '2026-12-10').outstanding, 0);
+  assert.equal(balances(s).bank, 50000);
+  // it is a reminder until cleared
+  const t = addBorrowing(s0, { id: 'c', who: 'Meena', amount: 8000, rate: 0, date: '2026-12-01', due: '2026-12-15' });
+  assert.equal(balances(t).bank, 50000, 'no account given: nothing arrives');
+  const occ = occurrences(t, '2026-12-10').find((o) => o.source === 'borrow')!;
+  assert.equal(occ.amount, 8000);
+  assert.equal(occ.title, 'Repay Meena');
+  assert.equal(debtList(t, balances(t), '2026-12-10').find((d) => d.kind === 'borrow')!.emi, 8000, 'due this month: all of it');
+  assert.equal(deleteBorrowing(s, 'b').txns.length, 0);
+});
+
+test('interest on a borrowing is simple, reduces as it is repaid, and paying it is an expense', () => {
+  let s = addBorrowing(basics(), { id: 'b', who: 'Suresh', amount: 36500, rate: 10, date: '2026-01-01' }, 'bank');
+  // 36,500 at 10% for 100 days = 1,000
+  assert.equal(Math.round(borrowStatus(s.txns, s.borrowings[0], '2026-04-11').interestDue), 1000);
+  s = repayBorrowing(s, 'b', 'bank', '2026-04-11', 18250, 1000);
+  const exp = s.txns.filter((t) => t.type === 'expense');
+  assert.equal(exp.length, 1);
+  assert.equal(exp[0].amount, 1000);
+  assert.equal(monthStats(s.txns, '2026-04').spent, 1000, 'only the interest is an expense');
+  const st = borrowStatus(s.txns, s.borrowings[0], '2026-04-11');
+  assert.equal(st.outstanding, 18250);
+  assert.equal(Math.round(st.interestDue), 0);
+  // 50 more days on the remaining half: 18,250 x 10% x 50/365 = 250
+  assert.equal(Math.round(borrowStatus(s.txns, s.borrowings[0], '2026-05-31').interestDue), 250);
+});
+
+test('cash flow check: finds the day cash runs short and how much', () => {
+  const s = basics();
+  s.accounts = [{ id: 'bank', name: 'Bank', kind: 'bank', opening: 5000 }, { id: 'sav', name: 'Savings', kind: 'savings', opening: 2000 }];
+  s.reminders = [{ id: 'r', title: 'Rent', amount: 8000, kind: 'bill', repeat: 'once', dueDay: 1, date: '2026-12-15', created: '2026-12-01' }];
+  s.salary = { ...s.salary, amount: 50000, day: 25, accountId: 'bank' };
+  const f = shortfall(s, '2026-12-10', 30);
+  assert.equal(f.cash, 5000);
+  assert.equal(f.dues, 8000);
+  assert.equal(f.income, 50000);
+  assert.equal(f.short, 3000);
+  assert.equal(f.shortDate, '2026-12-15');
+  assert.equal(f.afterSavings, 1000);
+  assert.equal(f.end, 47000);
+  // enough cash: nothing short
+  s.accounts[0].opening = 20000;
+  assert.equal(shortfall(s, '2026-12-10', 30).short, 0);
+});
+
+test('growth estimate', () => {
+  assert.equal(futureValue(1000, 500, 0, 10), 6000);
+  assert.equal(Math.round(futureValue(0, 10000, 12, 12)), 128093);
+  assert.equal(futureValue(5000, 100, 8, 0), 5000);
+});
+
+test('old saved data without schemes or borrowings still opens', () => {
+  const old = { accounts: [], txns: [], goals: [] };
+  const s = migrate(old, '2026-12-10');
+  assert.deepEqual(s.schemes, []);
+  assert.deepEqual(s.borrowings, []);
+  assert.equal(s.settings.modules.schemes, true);
+  const r = parseBackup(exportBackup(makeSample('2026-12-20')), '2026-12-20');
+  assert.ok(r.ok);
+  if (r.ok) assert.ok(r.state.schemes.length === 3 && r.state.borrowings.length === 2);
+});
+
+test('sample data has schemes with gains, a plan transfer and money owed to people', () => {
+  const s = makeSample('2026-12-20');
+  const nifty = schemeStatus(s, s.schemes.find((x) => x.id === 'sch_nifty')!);
+  assert.ok(nifty.valued && nifty.gain > 0);
+  assert.ok(s.txns.some((t) => t.type === 'plan' && t.planId === 'goal_goa'));
+  const nw = netWorth(s, '2026-12-20');
+  assert.ok(nw.plans > 400000 && nw.borrowDebt > 40000 && nw.cash > 0);
+  assert.equal(borrowStatus(s.txns, s.borrowings[0], '2026-12-20').outstanding, 15000);
+  assert.ok(debtList(s, balances(s), '2026-12-20').some((d) => d.kind === 'borrow'));
+});
+
+test('an instalment recorded the same day a value was typed is added to it, and one recorded earlier is not', () => {
+  const s = basics();
+  // value typed after one instalment was already recorded: that instalment is inside the value
+  let next = addTxn({ ...s, schemes: [{ ...sip, value: 20000, valueMoved: 5000, valueAt: '2026-12-10' }] }, { id: 'a', date: '2026-12-10', type: 'plan', amount: 5000, accountId: 'bank', note: '', planId: 'sch' }, '2026-12-10');
+  assert.equal(schemeStatus(next, next.schemes[0]).value, 20000);
+  // a new instalment the same day is new money
+  next = addTxn(next, { id: 'b', date: '2026-12-10', type: 'plan', amount: 5000, accountId: 'bank', note: '', planId: 'sch' }, '2026-12-10');
+  assert.equal(schemeStatus(next, next.schemes[0]).value, 25000);
+  assert.equal(schemeStatus(next, next.schemes[0]).invested, 20000);
 });
