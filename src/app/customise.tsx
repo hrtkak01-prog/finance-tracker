@@ -31,7 +31,7 @@ export default function Customise() {
       return;
     }
     if (Platform.OS === 'web') {
-      notice('App lock is for the phone', 'Face ID, fingerprint and passcode lock work in the iPhone and Android app.');
+      notice('App lock needs the full phone app', 'Face ID and passcode lock are not available in the Home Screen web version. Use your phone’s own lock screen to keep it private.');
       return;
     }
     try {

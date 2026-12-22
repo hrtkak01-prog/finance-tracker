@@ -17,12 +17,18 @@ export default function DataScreen() {
   const share = async () => {
     try {
       if (Platform.OS === 'web') {
+        // iPhone Safari can hand the text to Notes, Messages, Files and so on; elsewhere copy it.
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+          await navigator.share({ title: 'Finance Tracker backup', text: json });
+          return;
+        }
         await Clipboard.setStringAsync(json);
         toast('Backup copied. Paste it somewhere safe.');
       } else {
         await Share.share({ message: json, title: 'Finance Tracker backup' });
       }
-    } catch {
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') return; // closed the share sheet
       toast('Could not share the backup');
     }
   };
@@ -67,8 +73,8 @@ export default function DataScreen() {
         <T v="small">
           {s.txns.length} transactions, {s.accounts.length} accounts, {s.loans.length} loans · about {kb} KB of text. Keep it somewhere private: it holds all your numbers.
         </T>
-        <Btn label={Platform.OS === 'web' ? 'Copy backup' : 'Share backup'} icon="share" onPress={share} />
-        {Platform.OS !== 'web' ? <Btn label="Copy to clipboard" kind="outline" onPress={copy} /> : null}
+        <Btn label={Platform.OS === 'web' && !(typeof navigator !== 'undefined' && navigator.share) ? 'Copy backup' : 'Share backup'} icon="share" onPress={share} />
+        <Btn label="Copy to clipboard" kind="outline" onPress={copy} />
       </Card>
 
       <SectionHead title="Restore a backup" />
@@ -84,7 +90,7 @@ export default function DataScreen() {
           multiline
           placeholder="Paste backup here"
           placeholderTextColor={C.faint}
-          style={{ minHeight: 110, maxHeight: 180, borderRadius: R.md, borderWidth: 1, borderColor: error ? C.danger : C.line, backgroundColor: C.bg, padding: 12, fontSize: 13, color: C.ink, textAlignVertical: 'top' }}
+          style={{ minHeight: 110, maxHeight: 180, borderRadius: R.md, borderWidth: 1, borderColor: error ? C.danger : C.line, backgroundColor: C.bg, padding: 12, fontSize: 16, color: C.ink, textAlignVertical: 'top' }}
         />
         {error ? <T v="small" color={C.danger}>{error}</T> : null}
         <Btn label="Paste from clipboard" kind="outline" onPress={paste} />

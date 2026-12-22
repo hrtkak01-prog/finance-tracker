@@ -15,7 +15,7 @@ export function NotificationSettings() {
       return;
     }
     if (Platform.OS === 'web') {
-      notice('Reminders need the phone app', 'Phone notifications work in the iPhone and Android app. In a browser you still see everything on the Plan screen.');
+      notice('Reminders need the full phone app', 'Notifications are not available in the Home Screen web version. Everything due still shows on the Plan screen.');
       return;
     }
     const ok = await enableNotifications();

@@ -23,7 +23,11 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/favicon.png",
+      "name": "Finance Tracker",
+      "shortName": "Finance",
+      "themeColor": "#F4F2EC",
+      "backgroundColor": "#F4F2EC"
     },
     "plugins": [
       "expo-router",
@@ -49,7 +53,8 @@
       ]
     ],
     "experiments": {
-      "reactCompiler": true
+      "reactCompiler": true,
+      "baseUrl": "/finance-tracker"
     },
     "description": "Track expenses, income, credit, EMIs, savings and investments. Your data stays on your phone."
   }

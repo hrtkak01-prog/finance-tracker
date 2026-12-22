@@ -53,6 +53,23 @@ Before you build, change `ios.bundleIdentifier` and `android.package` in `app.js
 Without a paid Apple account you can still run it on your iPhone through Expo Go, or build it yourself on a Mac with Xcode
 (`npx expo run:ios`), which expires after 7 days unless you re-install.
 
+## Install it on an iPhone with no computer (Home Screen web app)
+
+The same code also builds as a web app that you add to the iPhone Home Screen. It opens full screen with its own icon, works without a signal, and keeps your data in the phone.
+
+What you lose compared with the full phone app: bill-reminder notifications and the Face ID / passcode lock. Everything due still shows on the Plan screen.
+
+One-time setup, all possible from a phone browser:
+
+1. The repository must be **public** for free hosting (Settings, General, Danger Zone, Change visibility). The repository holds code only. Your money data never leaves your phone. A private repository works too if the account has GitHub Pro.
+2. In the repository open **Settings, Pages**, and set **Source** to **GitHub Actions**.
+3. Open the **Actions** tab. The *Publish web app* run starts by itself when code is pushed to `main`; if it did not run, open it and tap **Run workflow**. Wait for the green tick (about 3 minutes).
+4. The app is then at `https://<your-github-username>.github.io/finance-tracker/`.
+5. Open that link in **Safari** on the iPhone, tap the Share button, then **Add to Home Screen**.
+6. Start the app **from the new icon**, not from Safari. On iPhone the icon keeps its own storage, separate from Safari, so anything entered in Safari will not appear in the icon.
+
+Keep a backup (Customise, Backup and restore). Deleting the icon or clearing website data erases the data inside it.
+
 ## Backups
 
 The app keeps data only on the device, so losing or resetting the phone loses the data. Use

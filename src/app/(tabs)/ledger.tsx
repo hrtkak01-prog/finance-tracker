@@ -101,7 +101,7 @@ export default function Ledger() {
           }}
           placeholder="Search notes, categories, accounts"
           placeholderTextColor={C.faint}
-          style={{ flex: 1, minWidth: 0, fontSize: 15, color: C.ink, paddingVertical: 0 }}
+          style={{ flex: 1, minWidth: 0, fontSize: 16, color: C.ink, paddingVertical: 0 }}
         />
         {q ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQ('')} hitSlop={10}>
